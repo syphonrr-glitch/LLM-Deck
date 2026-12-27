@@ -239,7 +239,9 @@ def turn_text(marker, want_copy=False):
         if r == 'button':
             if name(node).lower() in ('copy','copy response','copy message'):
                 complete = True
-            break
+                break
+            # ChatGPT puts a clickable image thumbnail before the caption.
+            continue
         content.append(extract(node))
     if want_copy and not complete:
         return ''
@@ -250,7 +252,13 @@ def response(main, before, text, image=False):
     if len(turns) < before+2 or [x[0] for x in turns[-2:]] != ['you said','chatgpt said']:
         return ''
     sent = norm(turn_text(turns[-2][1]))
-    if sent != norm(text) and not (image and sent.endswith(norm(text))):
+    if image:
+        marker=turns[-2][1]
+        siblings=children(prop(marker,'Parent'))
+        first=siblings[siblings.index(marker)+1]
+        if role(first)!='button' or not any(role(c)=='image' for c in children(first)):
+            return ''
+    if sent != norm(text):
         return ''
     return turn_text(turns[-1][1], True)
 

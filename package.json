@@ -1,6 +1,6 @@
 {
   "name": "llm-deck",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Windows desktop chat with a private browser on your own Linux host",
   "author": "LLM Deck contributors",
   "main": "main.cjs",

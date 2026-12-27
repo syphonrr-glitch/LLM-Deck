@@ -2,7 +2,7 @@
 
 A Windows desktop chat workspace for ChatGPT in **Google Chrome Stable on a private Linux host**, Groq, OpenRouter, Ollama and LM Studio. Choose the provider inside the message box.
 
-**0.1.0 preview** · [Windows downloads](https://github.com/syphonrr-glitch/LLM-Deck/releases)
+**0.1.1 preview** · [Windows downloads](https://github.com/syphonrr-glitch/LLM-Deck/releases)
 
 ## Get started
 
