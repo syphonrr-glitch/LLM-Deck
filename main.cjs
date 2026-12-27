@@ -114,7 +114,7 @@ async function command(action,d={}){
       return true
     }
     case 'remote':{
-      if(!['start','status','test','save','once','send','end','new','forget','login'].includes(d.op))throw Error('Unknown browser operation.')
+      if(!['start','status','test','save','once','send','end','new','forget','login','manual','manual-save','manual-once'].includes(d.op))throw Error('Unknown browser operation.')
       const r=await rpc({op:d.op,text:d.text})
       if(d.op==='start')watch()
       if(['forget','end'].includes(d.op))detach()

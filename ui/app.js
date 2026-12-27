@@ -7,7 +7,8 @@ const remote=(op,text)=>call('remote',{op,text})
 const button=(text,click)=>{let b=document.createElement('button');b.textContent=text;b.onclick=click;return b}
 function say(s='',ok=false){$('notice').textContent=s;$('notice').hidden=!s;$('notice').className=ok?'ok':''}
 const warn=e=>say(e.message||String(e))
-let lastNotice='',lastSeen=0
+let lastNotice='',lastSeen=0,manual=false
+const manualHint='Send a test directly on the page. When you see a reply in your signed-in chat, click Done.'
 window.deck.notice(n=>{
   if(!connected||provider!=='chatgpt')return
   const key=JSON.stringify(n)
@@ -28,9 +29,14 @@ function show(){
   document.body.classList.toggle('live',web&&connected)
   $('viewer').hidden=!web;$('messages').hidden=web;$('access').hidden=!web||connected
   $('compose').hidden=web&&!connected
-  $('state').textContent=web?(connected?'Connected · '+label():'Google Chrome · '+prefs.host.host):'On this PC'
+  $('state').textContent=web?(connected?(manual?'Google Chrome · ':'Connected · ')+label():'Google Chrome · '+prefs.host.host):'On this PC'
+  $('prompt').placeholder=web&&manual?'Chat directly above, or prepare a draft here':'Message LLM Deck'
   $('send').textContent=busy?(provider==='chatgpt'?'Sending…':'Stop'):provider==='chatgpt'&&!connected?'Connect ChatGPT':'Send ↑'
   $('connect').textContent=connected?(saved?'New ChatGPT chat':'Save account'):'Connect ChatGPT'
+  if(web&&manual&&connected){
+    $('send').textContent='Copy draft'
+    if(saved)$('connect').textContent='Return to chat'
+  }
   $('end').hidden=!session
   $('end').textContent=saved?'Forget account':'Disconnect'
   $('sessionLabel').textContent=connected?label()+(saved?' · Saved':' · Temporary'):'Private browser session'
@@ -113,8 +119,9 @@ async function start(){
   $('loading').hidden=false;$('loading').textContent='Starting Google Chrome on '+prefs.host.host+'…'
   try{
     const r=await remote('start')
-    saved=r.saved;connected=r.saved&&r.tested
-    $('hint').textContent='Done reopens the profile in Google Chrome for a test and sends “Reply with OK.”'
+    saved=r.saved;manual=r.mode==='manual';connected=r.saved&&(r.tested||manual)
+    $('hint').textContent=manual?manualHint:'Return to normal Google Chrome for a manual test.'
+    $('retryLogin').hidden=manual
     $('phase').textContent='Sign in to ChatGPT'
     show();attach()
   }catch(e){session=false;render();warn(e)}
@@ -122,18 +129,20 @@ async function start(){
 }
 async function finish(){
   if(testing||!streamed)return
-  testing=true;$('done').disabled=true;$('cancel').disabled=true;say()
+  if(!confirm('Reopen the private profile with Playwright and send “Reply with OK.” in a new chat? This can trigger site verification.'))return
+  testing=true;$('done').disabled=true;$('auto').disabled=true;$('cancel').disabled=true;say()
   $('phase').textContent='Testing your connection…';$('hint').textContent='Checking sign-in and waiting for a ChatGPT reply.'
   try{
     const r=await remote('test')
     if(!r.tested)throw Error('Sign-in could not be verified.')
-    connected=true;saved=r.saved;show()
+    manual=false;connected=true;saved=r.saved;show()
     if(!saved)askSave()
     else say('Connected. The test received a response.',true)
   }catch(e){warn(e);$('retryLogin').hidden=false}
-  finally{testing=false;$('done').disabled=false;$('cancel').disabled=false;$('phase').textContent='Sign in to ChatGPT';$('hint').textContent='Use a blank chat for the connection test. Done sends “Reply with OK.”'}
+  finally{testing=false;$('auto').disabled=false;$('done').disabled=false;$('cancel').disabled=false;$('phase').textContent='Sign in to ChatGPT';$('hint').textContent='If blocked, return to normal Google Chrome and check the reply yourself.'}
 }
 function askSave(){
+  $('result').textContent=manual?'Connected · Verified by you':'Connected · Test passed'
   $('account').value=localStorage.getItem('account')||''
   $('saveHint').textContent='Use once requires a fresh sign-in next time.'
   $('choice').showModal()
@@ -141,7 +150,7 @@ function askSave(){
 async function store(save){
   $('yes').disabled=$('no').disabled=true
   try{
-    const r=await remote(save?'save':'once')
+    const r=await remote(manual?(save?'manual-save':'manual-once'):(save?'save':'once'))
     saved=r.saved
     if(save)localStorage.setItem('account',$('account').value.trim()||'My ChatGPT account')
     else localStorage.removeItem('account')
@@ -171,15 +180,27 @@ $('saveHost').onclick=async()=>{
   try{await call('host',h);prefs.host=h;$('hostDialog').close();say('Connection settings saved.',true)}catch(e){$('hostHint').textContent=e.message}
 }
 $('yes').onclick=()=>store(true);$('no').onclick=()=>store(false)
-$('done').onclick=finish;$('cancel').onclick=()=>end(false)
+$('auto').onclick=finish;$('cancel').onclick=()=>end(false)
+$('done').onclick=async()=>{
+  if(testing||!streamed)return
+  if(!confirm('Are you signed in and did your test chat receive a reply? Only confirm if you checked it in Google Chrome.'))return
+  const state=await remote('status')
+  if(!state.active||state.mode!=='manual'){
+    $('retryLogin').hidden=false
+    return say('Select Normal Chrome first, then verify the reply manually.')
+  }
+  manual=true;connected=true;saved=state.saved;show()
+  if(!saved)askSave()
+}
 $('retryLogin').onclick=async()=>{
   $('retryLogin').disabled=true
-  try{await remote('login');$('retryLogin').hidden=true;say()}finally{$('retryLogin').disabled=false}
+  try{await remote('manual');manual=true;$('retryLogin').hidden=true;$('hint').textContent=manualHint;say()}finally{$('retryLogin').disabled=false}
 }
 $('end').onclick=()=>end(saved)
 $('connect').onclick=async()=>{
   if(!connected)return start()
   if(!saved)return askSave()
+  if(manual){$('panel').hidden=true;rfb?.focus();return}
   await remote('new');$('panel').hidden=true
 }
 $('fresh').onclick=()=>{if(!busy){current=null;$('prompt').value='';$('panel').hidden=true;render();say()}}
@@ -252,6 +273,10 @@ async function sendMessage(){
   const text=$('prompt').value.trim(),model=$('model').value.trim()
   if(photo)return say('Read or remove the image first.')
   if(!text)return $('prompt').focus()
+  if(provider==='chatgpt'&&manual){
+    await navigator.clipboard.writeText(text)
+    return say('Draft copied to this PC. Chat directly in the Google Chrome window. Clipboard sync is off.',true)
+  }
   if(text.length>20000&&provider!=='chatgpt')return say('Please shorten this message to 20,000 characters or fewer.')
   if(provider!=='chatgpt'&&!model){$('panel').hidden=false;return say('Choose a model first.')}
   $('panel').hidden=true

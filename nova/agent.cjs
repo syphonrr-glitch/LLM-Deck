@@ -16,11 +16,11 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms))
 const active=()=>fs.existsSync(saved)
 const hostStatus=()=>({active:false,saved:active(),tested:false})
 const clean=()=>{if(!active() && profile===path.join(home,'session-v1') && !fs.lstatSync(profile,{throwIfNoEntry:false})?.isSymbolicLink())fs.rmSync(profile,{force:true,recursive:true})}
-async function serve(){
+async function serve(resuming=false){
   fs.accessSync(chromeBin,fs.constants.X_OK)
   fs.mkdirSync(home,{recursive:true,mode:0o700})
   if(fs.existsSync('/tmp/.X11-unix/X94'))throw Error('Private display is already in use.')
-  clean()
+  if(!resuming)clean()
   for(const file of [vnc,sock])fs.rmSync(file,{force:true})
   fs.writeFileSync(auth,'',{mode:0o600})
   execFileSync('xauth',['-f',auth,'add',display,'.',execFileSync('mcookie',{encoding:'utf8'}).trim()])
@@ -82,22 +82,39 @@ async function serve(){
       throw Error('Could not start the Google Chrome connection test. Check the page and try again.')
     }finally{switching=false}
   }
-  async function manualLogin(){
+  async function manualLogin(url=login){
     switching=true;tested=false
     try{
       if(ctx)await ctx.close()
       ctx=null;page=null
       await closeManual()
       await wait(350)
-      launchManual()
+      launchManual(url)
     }finally{switching=false}
   }
-  launchManual(active()?chat:login)
-  const visible=async loc=>loc.first().isVisible().catch(()=>false)
+  launchManual(active()||resuming?chat:login)
+  const visible=async loc=>loc.filter({visible:true}).first().isVisible().catch(()=>false)
+  async function controls(){
+    if(!page||page.isClosed()||new URL(page.url()).origin!=='https://chatgpt.com')return {site:false}
+    return page.evaluate(()=>{
+      const show=s=>[...document.querySelectorAll(s)].some(e=>e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden')
+      const buttons=[...document.querySelectorAll('button,[role=button]')].filter(el=>el.getClientRects().length)
+      const label=re=>buttons.some(el=>re.test(el.getAttribute('aria-label')||''))
+      const ids=buttons.map(b=>b.getAttribute('data-testid')).filter(k=>k&&/^[a-z-]{2,55}$/i.test(k)&&/account|profile|login|sign-up|user-menu|composer|sidebar|send-button|settings/i.test(k))
+      return {site:true,
+        profile:show('[data-testid="profile-button"],[data-testid="accounts-profile-button"],[data-testid="user-menu-button"],[data-testid="accounts-profile-button-small"],[data-testid="profile-menu-button"],button[data-testid*="profile" i]')
+          ||label(/profile menu|account menu|my account|open profile|user menu/i),
+        history:show('a[href^="/c/"],a[href^="/g/"][href*="/c/"]'),
+        loggedOut:show('[data-testid="login-button"],[data-testid="signup-button"],input[type=email],a[href*="/auth/login"]')
+          ||buttons.some(el=>/^(log in|sign up|sign in|sign up for free)$/i.test(el.innerText.trim())),
+        prompt:show('#prompt-textarea'), dialog:show('[role="dialog"]'),
+        challenge:show('iframe[src*="challenges.cloudflare.com"]')||/just a moment|verify you are human/i.test(document.title),
+        ids:[...new Set(ids)]}
+    }).catch(()=>({site:false}))
+  }
   async function signedIn(){
-    if(!page||page.isClosed()||new URL(page.url()).origin!=='https://chatgpt.com')return false
-    if(await visible(page.locator('[data-testid="login-button"],[data-testid="signup-button"],input[type=email]')))return false
-    return await visible(page.locator('[data-testid="profile-button"],[data-testid="accounts-profile-button"],button[aria-label*="profile menu" i],[data-testid="user-menu-button"],[data-testid="accounts-profile-button-small"]'))
+    const state=await controls()
+    return !!(state.site&&!state.challenge&&!state.loggedOut&&(state.profile||state.history))
   }
   const status=()=>({active:true,saved:active(),tested,browser:'Google Chrome',mode:manual?'manual':'chat'})
   let warning=null,box=null,lastContinuation=0,polling=false,until=0
@@ -134,6 +151,7 @@ async function serve(){
   async function handle(q){
     last=Date.now()
     if(q.op==='status'||q.op==='start'||q.op==='pulse')return {...status(),warning,canSave:!!box}
+    if(q.op==='controls')return controls()
     if(q.op==='notice'&&tested&&box)return {png:box.toString('base64')}
     if(q.op==='forget'||q.op==='end'){
       if(q.op==='forget')fs.rmSync(saved,{force:true})
@@ -148,8 +166,8 @@ async function serve(){
         if(q.op==='save')fs.writeFileSync(saved,'saved',{mode:0o600})
         return status()
       }
-      if(q.op==='login'){
-        await manualLogin()
+      if(q.op==='login'||q.op==='manual'){
+        await manualLogin(q.op==='manual'?chat:login)
         return status()
       }
       if(q.op==='new'){
@@ -161,6 +179,7 @@ async function serve(){
       if(q.op==='test')await beginTest()
       if(!await signedIn()){
         tested=false
+        if((await controls()).challenge)throw Error('A site verification page blocked the automatic test. Return to normal Google Chrome to continue manually.')
         if(q.op==='test'&&await visible(page.locator('[data-testid="login-button"],input[type=email]')))await manualLogin()
         throw Error('Sign-in is not confirmed. Finish signing in on ChatGPT, then press Done. If signed in, expand the ChatGPT sidebar and retry.')
       }
@@ -214,7 +233,7 @@ function request(body){
 }
 async function main(){
   const op=process.argv[2]
-  if(op==='serve')return serve()
+  if(op==='serve')return serve(process.argv[3]==='resume')
   if(op==='view'){
     const c=net.connect(vnc)
     c.on('error',()=>process.exit(1));c.on('close',()=>process.exit())
@@ -222,6 +241,14 @@ async function main(){
     return
   }
   const q=op==='rpc'?JSON.parse(fs.readFileSync(0,'utf8')):{op}
+  // This is a user-confirmed session. It must never report that a Playwright test passed.
+  if(q.op==='manual-save'||q.op==='manual-once'){
+    const current=await request({op:'status'})
+    if(current.mode!=='manual'||!current.active)throw Error('Return to normal Google Chrome before confirming a manual test.')
+    if(q.op==='manual-save')fs.writeFileSync(saved,'saved',{mode:0o600})
+    process.stdout.write(JSON.stringify({...current,saved:active(),manual:true,tested:false})+'\n')
+    return
+  }
   let out
   try{out=await request(q)}catch(e){
     if(!['ENOENT','ECONNREFUSED'].includes(e.code))throw e

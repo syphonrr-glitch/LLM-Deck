@@ -10,7 +10,7 @@
 <div id="messages"></div>
 <div id="viewer" hidden><div id="canvas"></div><div id="loading">Opening your private session…</div></div>
 <div id="notice" role="status" hidden></div>
-<div id="access" hidden><div><b id="phase">Sign in to ChatGPT</b><small id="hint">Done reopens Google Chrome and sends “Reply with OK.”</small></div><div class="row"><button id="retryLogin" hidden>Return to login</button><button id="cancel">Cancel</button><button id="done" class="primary">Done</button></div></div>
+<div id="access" hidden><div><b id="phase">Sign in to ChatGPT</b><small id="hint">Send a test directly on the page, then select Done to confirm a reply.</small></div><div class="row"><button id="cancel">Cancel</button><button id="retryLogin" hidden>Normal Chrome</button><button id="auto">Test with Playwright</button><button id="done" class="primary">Done</button></div></div>
 <div id="compose">
 <div id="panel" hidden>
 <div class="row"><b>Choose a provider</b><span class="push"></span><button id="closePanel">Close</button></div>
@@ -29,6 +29,6 @@
 <dialog id="hostDialog"><h2>Connection settings</h2><p>Use your own Linux account with the LLM Deck service installed. The server hosts a signed-in Google Chrome window. Only use a host you trust.</p>
 <label>SSH host<input id="host" placeholder="Server address"></label><label>SSH username<input id="user"></label><label>Private key file<span class="row"><input id="identity" readonly><button id="browse">Browse</button></span></label>
 <p id="hostHint">The host must already be trusted by Windows OpenSSH.</p><div class="row"><button id="closeHost">Cancel</button><span class="push"></span><button class="primary" id="saveHost">Save settings</button></div></dialog>
-<dialog id="choice"><div class="tick">✓</div><h2>Connected</h2><p>Would you like to save this account?</p><label>Account label on this PC<input id="account" placeholder="My ChatGPT account" maxlength="54"></label>
+<dialog id="choice"><div class="tick">✓</div><h2 id="result">Connected</h2><p>Would you like to save this account?</p><label>Account label on this PC<input id="account" placeholder="My ChatGPT account" maxlength="54"></label>
 <p>Saving keeps ChatGPT open on your private server when you close LLM Deck. Server administrators could access this session.</p><div class="row"><button id="yes" class="primary">Yes, save account</button><button id="no">No, use once</button></div><p id="saveHint">Use once requires a fresh sign-in next time.</p></dialog>
 <script type="module" src="app.js"></script></body></html>
