@@ -3,17 +3,29 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'none'; img-src 'self' data: blob:; object-src 'none'; frame-src 'none'; base-uri 'none'">
 <title>LLM Deck</title><link rel="stylesheet" href="app.css"></head>
 <body>
-<header><div class="brand"><img src="icon.png" alt="">LLM Deck</div><small id="state">On this PC</small><span class="push"></span><button id="toggleChrome" class="outline" hidden>Show Chrome</button><button id="settings">Connection settings</button></header>
 <main>
-<aside><button id="fresh" class="outline">＋　New chat</button><h4>Conversations</h4><div id="list"></div><footer>Local history<br><span id="build">LLM Deck · 0.1.1</span></footer></aside>
+<aside>
+  <div class="brand"><img src="icon.png" alt="">LLM Deck<span class="push"></span><button id="collapse" class="icon" data-icon="pane" title="Collapse sidebar" aria-label="Collapse sidebar"></button></div>
+  <button id="fresh" data-icon="plus">New chat<span class="push"></span><kbd>Ctrl N</kbd></button>
+  <label id="searchBar" data-icon="search"><input id="search" type="search" placeholder="Search chats" aria-label="Search conversations"><kbd>Ctrl K</kbd></label>
+  <h4>Recent</h4>
+  <div id="list"></div>
+  <footer><button id="settings" data-icon="settings">Connection settings</button>
+    <div id="accountRow"><span id="avatar"></span><div><strong id="identityLabel">Local workspace</strong><small id="state">On this PC</small></div></div>
+  </footer>
+</aside>
 <section id="workspace">
+<header><button id="expand" class="icon" data-icon="pane" title="Show sidebar" aria-label="Show sidebar"></button><button id="quickNew" class="icon" data-icon="edit" title="New chat" aria-label="New chat"></button>
+  <span id="pageTitle">New chat</span><span class="push"></span>
+  <button id="toggleChrome" hidden>Show Chrome</button><button class="icon" id="theme" title="Toggle light and dark mode" aria-label="Toggle light and dark mode"></button>
+</header>
 <div id="messages"></div>
 <div id="viewer" hidden><div id="canvas"></div><div id="loading">Opening your private session…</div></div>
 <div id="notice" role="status" hidden></div>
 <div id="access" hidden><div><b id="phase">Sign in to ChatGPT</b><small id="hint">Send a test directly on the page, then select Done to confirm a reply.</small></div><div class="row"><button id="cancel">Cancel</button><button id="retryLogin" hidden>Normal Chrome</button><button id="confirmReply" hidden>I checked a reply</button><button id="auto">Test with Playwright</button><button id="done" class="primary">Done</button></div></div>
 <div id="compose">
 <div id="panel" hidden>
-<div class="row"><b>Choose a provider</b><span class="push"></span><button id="closePanel">Close</button></div>
+<div class="row"><b>Choose a provider</b><span class="push"></span><button id="closePanel" class="icon" data-icon="x" aria-label="Close"></button></div>
 <div id="providers"></div>
 <div id="remoteTools" class="row"><span id="sessionLabel">Private Google Chrome session</span><span class="push"></span><button id="end">Disconnect</button><button id="connect" class="primary">Connect ChatGPT</button></div>
 <div id="apiTools" hidden>
@@ -26,10 +38,17 @@
   <span class="push"></span><button id="dropPic" aria-label="Remove image">Remove</button>
 </div>
 <textarea id="prompt" aria-label="Message" rows="2" placeholder="Message LLM Deck"></textarea>
-<div class="row buttons"><button id="select">ChatGPT　⌄</button><button id="attach" title="Add a text file, or attach an image for ChatGPT. Use Ctrl+V to paste an image.">＋ Attach</button><input type="file" id="file" hidden accept=".png,.jpg,.jpeg,.webp,.txt,.md,.csv,.json,.log,.js,.ts,.py,.html,.css,.xml,.yml,.yaml"><button id="work" aria-pressed="false">Work</button><span class="push"></span><button id="copyDraft" hidden>Copy draft</button><button id="send" class="primary">Connect ChatGPT</button></div>
+<div class="row buttons"><button id="select" aria-expanded="false" aria-controls="panel">ChatGPT</button><span class="divide"></span><button id="attach" data-icon="clip" title="Add a text file, or attach an image for ChatGPT. Use Ctrl+V to paste an image.">Attach</button><input type="file" id="file" hidden accept=".png,.jpg,.jpeg,.webp,.txt,.md,.csv,.json,.log,.js,.ts,.py,.html,.css,.xml,.yml,.yaml"><button id="work" data-icon="work" title="Draft a Markdown document" aria-pressed="false">Work</button><span class="push"></span><button id="copyDraft" class="icon" data-icon="copy" title="Copy draft" aria-label="Copy draft" hidden></button><button id="send" class="primary">Connect ChatGPT</button></div>
 </div>
+<div id="starters">
+  <button data-icon="pen" data-start="Help me write ">Write</button>
+  <button data-icon="code" data-start="Help me code ">Code</button>
+  <button data-icon="bulb" data-start="Brainstorm ideas for ">Brainstorm</button>
+  <button data-icon="list" data-start="Create a step-by-step plan for ">Plan</button>
+</div>
+<div id="tip">Enter to send <span>·</span> Shift + Enter for a new line</div>
 </section></main>
-<dialog id="hostDialog"><h2>Connection settings</h2><p>Use your own Linux account with the LLM Deck service installed. The server hosts a signed-in Google Chrome window. Only use a host you trust.</p>
+<dialog id="hostDialog"><small id="build">LLM Deck · 0.2.0</small><h2>Connection settings</h2><p>Use your own Linux account with the LLM Deck service installed. The server hosts a signed-in Google Chrome window. Only use a host you trust.</p>
 <label>SSH host<input id="host" placeholder="Server address"></label><label>SSH username<input id="user"></label><label>Private key file<span class="row"><input id="identity" readonly><button id="browse">Browse</button></span></label>
 <p id="hostHint">The host must already be trusted by Windows OpenSSH.</p><div class="row"><button id="closeHost">Cancel</button><span class="push"></span><button class="primary" id="saveHost">Save settings</button></div></dialog>
 <dialog id="choice"><div class="tick">✓</div><h2 id="result">Connected</h2><p>Would you like to save this account?</p><label>Account label on this PC<input id="account" placeholder="My ChatGPT account" maxlength="54"></label>

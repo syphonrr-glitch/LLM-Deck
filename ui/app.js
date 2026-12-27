@@ -1,4 +1,5 @@
 import RFB from '../node_modules/@novnc/novnc/core/rfb.js'
+import {icon,paintLogo,formatText} from './design.js'
 const $=id=>document.getElementById(id),{call}=window.deck
 const names={chatgpt:'ChatGPT',groq:'Groq',router:'OpenRouter',ollama:'Ollama',studio:'LM Studio'}
 const local=id=>id==='ollama'||id==='studio'
@@ -28,13 +29,81 @@ window.deck.notice(n=>{
 })
 window.addEventListener('unhandledrejection',e=>warn(e.reason))
 function label(){return localStorage.getItem('account')||'ChatGPT account'}
+for(const node of document.querySelectorAll('[data-icon]'))node.prepend(icon(node.dataset.icon))
+function scheme(light){
+  document.documentElement.classList.toggle('light',light)
+  $('theme').replaceChildren(icon(light?'moon':'sun'))
+  localStorage.setItem('theme',light?'light':'dark')
+}
+scheme(localStorage.getItem('theme')==='light')
+$('theme').onclick=()=>scheme(!document.documentElement.classList.contains('light'))
+function fold(value){
+  document.body.classList.toggle('folded',value)
+  localStorage.setItem('folded',String(value))
+}
+fold(localStorage.getItem('folded')==='true')
+$('expand').onclick=()=>fold(false)
+$('collapse').onclick=()=>fold(true)
+$('quickNew').onclick=()=>$('fresh').click()
+$('search').oninput=()=>historyList()
+function historyList(){
+  const query=$('search').value.trim().toLowerCase()
+  const list=[...(webThread?.turns?.length?[webThread]:[]),...threads].filter(t=>(t.title||'').toLowerCase().includes(query))
+  $('list').replaceChildren(...list.map(t=>{
+    const b=button('',()=>{
+      if(busy||testing)return
+      if(photo)return say('Remove the image or send it before opening a different chat.')
+      current=t;select(t.provider);$('panel').hidden=true;render()
+    })
+    const title=document.createElement('span')
+    title.textContent=t.title||'Current chat'
+    b.title=title.textContent
+    b.append(icon('chat'),title)
+    if(t===webThread){const mark=document.createElement('i');mark.title='Active browser chat';b.append(mark)}
+    b.className=t===current&&provider===t.provider?'on':''
+    return b
+  }))
+  if(!list.length){
+    const note=document.createElement('p')
+    note.textContent=query?'No matching chats':'Your conversations will appear here.'
+    $('list').append(note)
+  }
+}
+function grow(){
+  const field=$('prompt')
+  field.style.height='0px'
+  field.style.height=Math.min(field.scrollHeight,148)+'px'
+}
+$('prompt').addEventListener('input',grow)
+for(const item of document.querySelectorAll('[data-start]'))item.onclick=()=>{
+  if(busy||testing)return
+  const field=$('prompt')
+  field.value=item.dataset.start+field.value
+  field.focus();grow()
+}
+document.addEventListener('keydown',event=>{
+  if(document.querySelector('dialog[open]')||document.body.classList.contains('web'))return
+  if(event.key==='Escape'){$('panel').hidden=true;$('select').setAttribute('aria-expanded','false');$('prompt').focus()}
+  if(event.ctrlKey&&event.key.toLowerCase()==='k'){event.preventDefault();fold(false);$('search').focus();$('search').select()}
+  if(event.ctrlKey&&event.key.toLowerCase()==='n'){event.preventDefault();$('fresh').click()}
+})
+document.addEventListener('pointerdown',event=>{
+  if(!event.target.closest('#panel,#select')){$('panel').hidden=true;$('select').setAttribute('aria-expanded','false')}
+})
 function show(){
   const online=provider==='chatgpt'&&session&&connected
   const web=provider==='chatgpt'&&session&&viewOpen
   document.body.classList.toggle('connected',online)
   $('toggleChrome').hidden=!online
-  $('toggleChrome').textContent=viewOpen?'Hide Chrome':'Show Chrome'
-  $('toggleChrome').disabled=busy
+  $('toggleChrome').replaceChildren(icon('chrome'),viewOpen?'Hide Chrome':'Show Chrome')
+  $('pageTitle').textContent=web?(connected?'Browser view':'Connect ChatGPT'):current?.title||'New chat'
+  $('identityLabel').textContent=connected?label():'Local workspace'
+  $('avatar').textContent=connected?label().trim().slice(0,2).toUpperCase():'LD'
+  document.body.classList.toggle('hasAccount',connected)
+  document.body.classList.toggle('welcome',!web&&(!current||current.provider!==provider||!current.turns.length))
+  $('quickNew').disabled=busy||testing
+  $('work').disabled=busy||testing
+  $('toggleChrome').disabled=busy||testing
   $('copyDraft').hidden=!online
   $('fresh').disabled=busy||testing
   $('select').disabled=busy||testing
@@ -44,19 +113,24 @@ function show(){
   $('compose').hidden=web&&!connected
   if(!busy)$('send').disabled=testing
   $('prompt').disabled=busy||testing
-  $('state').textContent=online?'Connected · '+label():web?'Google Chrome · '+prefs.host.host:session&&testing?'Connecting…':'On this PC'
-  $('prompt').placeholder=online?'Message ChatGPT or paste an image with Ctrl+V':'Message LLM Deck'
+  $('state').textContent=connected?(saved?'Connected':'Temporary session'):session&&testing?'Connecting…':'On this PC'
+  $('prompt').placeholder=working?'Describe the document you want to create…':online?'Ask anything or paste an image…':'Ask anything…'
   $('attach').disabled=busy||testing
   $('dropPic').disabled=busy||testing
   $('file').accept=(provider==='chatgpt'?'.png,.jpg,.jpeg,.webp,':'')+'.txt,.md,.csv,.json,.log,.js,.ts,.py,.html,.css,.xml,.yml,.yaml'
-  $('send').textContent=busy?(provider==='chatgpt'?'Sending…':'Stop'):provider==='chatgpt'&&!connected?'Connect ChatGPT':'Send ↑'
+  const sendLabel=busy?(provider==='chatgpt'?'Sending…':'Stop'):provider==='chatgpt'&&!connected?'Connect ChatGPT':'Send'
+  $('send').replaceChildren(sendLabel==='Send'?icon('send'):sendLabel)
+  $('send').classList.toggle('round',sendLabel==='Send')
+  $('send').setAttribute('aria-label',sendLabel)
+  $('send').title=sendLabel
   $('connect').textContent=connected?(saved?'New ChatGPT chat':'Save account'):'Connect ChatGPT'
   $('connect').disabled=busy||testing
   $('end').disabled=busy||testing
   $('end').hidden=!session
   $('end').textContent=saved?'Forget account':'Disconnect'
   $('sessionLabel').textContent=connected?label()+(saved?' · Saved':' · Temporary'):'Private browser session'
-  $('select').textContent=names[provider]+'　⌄'
+  $('select').replaceChildren(icon('layers'),names[provider],icon('down'))
+  $('select').setAttribute('aria-expanded',String(!$('panel').hidden))
   $('remoteTools').hidden=provider!=='chatgpt'
   $('apiTools').hidden=provider==='chatgpt'
   $('secrets').hidden=local(provider)
@@ -64,7 +138,8 @@ function show(){
   $('remove').hidden=!prefs.keys.includes(provider)
   $('oauth').hidden=provider!=='router'
   $('providers').replaceChildren(...Object.keys(names).map(id=>{const b=button(names[id],()=>select(id));b.className=id===provider?'on':'';return b}))
-  $('list').replaceChildren(...threads.map(t=>{const b=button(t.title,()=>{if(busy||testing)return;if(photo)return select(t.provider);current=t;select(t.provider);$('panel').hidden=true;render()});b.className=t===current&&provider===t.provider?'on':'';return b}))
+  historyList()
+  requestAnimationFrame(grow)
 }
 function render(){
   show()
@@ -72,24 +147,24 @@ function render(){
   root.replaceChildren()
   if(!current||current.provider!==provider||!current.turns.length){
     const empty=document.createElement('div');empty.className='empty'
-    empty.innerHTML='<img src="icon.png" alt=""><h1>What are we working on?</h1><p></p>'
-    empty.querySelector('p').textContent=provider==='chatgpt'?(connected?'Send a message here to continue in your active ChatGPT chat. Use New chat to start fresh.':'Sign in to ChatGPT on your own server, or choose another model below.'):'Attach a file, ask a question or use Work to draft a document.'
+    empty.innerHTML=paintLogo()+'<h1>What are we working on?</h1>'
     root.append(empty)
     return
   }
   for(const m of current.turns){
     const item=document.createElement('div');item.className='message '+(m.role==='user'?'question':'answer')
-    if(m.role==='assistant'){const head=document.createElement('b');head.textContent=m.model||'LLM Deck';item.append(head)}
+    if(m.role==='assistant'){const head=document.createElement('b');head.append(icon('layers'),m.model||'LLM Deck');item.append(head)}
     if(m.image&&m.role==='user'&&provider==='chatgpt'){
       const img=document.createElement('img')
       img.className='sentPic';img.alt='Image sent to ChatGPT';img.src=m.image
       if(m.content)img.style.marginBottom='8px'
       item.append(img)
     }
-    item.append(document.createTextNode(m.content))
+    item.append(m.role==='assistant'?formatText(m.content,copy):document.createTextNode(m.content))
     if(m.role==='assistant'){
       const row=document.createElement('div');row.className='row'
       row.append(button('Copy',()=>copy(m.content)),button('Save as file',async()=>{if(await call('export',{text:m.content}))say('File saved.',true)}))
+      row.firstChild.prepend(icon('copy'));row.lastChild.prepend(icon('save'))
       item.append(row)
     }
     root.append(item)
@@ -271,6 +346,8 @@ $('connect').onclick=async()=>{
 }
 async function fresh(){
   if(busy||testing)return
+  if(($('prompt').value.trim()||photo)&&!confirm('Discard this unsent draft and start a new chat?'))return
+  $('search').value=''
   if(provider==='chatgpt'&&connected){
     testing=true;show();say('Opening a new chat…',true)
     try{await remote(manual?'manual-new':'new');webThread=null;hideChrome()}
@@ -280,9 +357,9 @@ async function fresh(){
   current=null;clearImage();$('prompt').value='';$('panel').hidden=true;render();say();$('prompt').focus()
 }
 $('fresh').onclick=fresh
-$('select').onclick=()=>{$('panel').hidden=!$('panel').hidden}
-$('closePanel').onclick=()=>$('panel').hidden=true
-$('work').onclick=()=>{working=!working;$('work').setAttribute('aria-pressed',String(working));say(working?'Work drafts a complete Markdown document. Review before saving.':'',true)}
+$('select').onclick=()=>{$('panel').hidden=!$('panel').hidden;$('select').setAttribute('aria-expanded',String(!$('panel').hidden))}
+$('closePanel').onclick=()=>{$('panel').hidden=true;$('select').setAttribute('aria-expanded','false')}
+$('work').onclick=()=>{working=!working;$('work').setAttribute('aria-pressed',String(working));show();$('prompt').focus();say()}
 $('store').onclick=async()=>{
   if(!$('key').value.trim())return say('Enter an API key first.')
   prefs.keys=await call('key',{id:provider,value:$('key').value})
@@ -354,7 +431,7 @@ $('file').onchange=async()=>{
   $('panel').hidden=true
   if(f.type.startsWith('image/'))return addImage(f)
   if(/\.(txt|md|csv|json|log|js|ts|py|html|css|xml|ya?ml)$/i.test(f.name)&&f.size<=50000){
-    $('prompt').value+='\n\nFile: '+f.name+'\n'+await f.text()
+    $('prompt').value+='\n\nFile: '+f.name+'\n'+await f.text();grow()
     say('File text added to your draft. Review it before sending.',true)
   }else say(provider==='chatgpt'?'Choose a text file under 50 KB, PNG, JPEG or WebP.':'Choose a text file under 50 KB. Only ChatGPT accepts images.')
 }
@@ -375,7 +452,7 @@ async function sendMessage(){
     if(provider==='chatgpt'){
       $('send').disabled=true
       hideChrome();say()
-      webThread??={provider:'chatgpt',turns:[]}
+      webThread??={provider:'chatgpt',turns:[],title:text.slice(0,64)||'Image'}
       current=webThread
       const prior=current.turns
       current.turns=[...prior,{role:'user',content:text,image:photo}];render()
@@ -384,7 +461,7 @@ async function sendMessage(){
         if(typeof r.reply!=='string'||!r.reply)throw Error('Open Chrome to check the answer before retrying.')
         current.turns.push({role:'assistant',model:'ChatGPT',content:r.reply})
         clearImage()
-      }catch(e){current.turns=prior;throw e}
+      }catch(e){current.turns=prior;if(!prior.length)webThread=current=null;throw e}
     }else{
       const id=provider
       localStorage.setItem('model-'+id,model)

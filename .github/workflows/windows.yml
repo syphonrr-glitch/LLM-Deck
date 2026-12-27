@@ -55,7 +55,7 @@ jobs:
           Install **LLM-Deck-Setup.exe** or run the portable **LLM-Deck.exe** on Windows x64. Both are unsigned previews. Check downloads against SHA256SUMS.txt.
 
           - Sign in directly to ChatGPT in Google Chrome on your own Linux host. Done sends a short test. Chrome stays hidden after verification unless you choose Show Chrome.
-          - Updated the Linux helper to match ChatGPT image replies with their thumbnail and caption. Update the helper on your own server when upgrading.
+          - The new interface includes light and dark themes, a collapsible sidebar, chat search, starter prompts and formatted code with a copy button. Update the Linux helper when upgrading.
           - Paste one image with Ctrl+V or choose Attach. Review the preview and send it directly to ChatGPT. An upload failure keeps the draft without forwarding anything to another provider.
           - Select Groq, OpenRouter, Ollama or LM Studio in the composer for text chat.
           - Work requests a Markdown document you can save locally.

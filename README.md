@@ -2,13 +2,17 @@
 
 A Windows desktop chat workspace for ChatGPT in **Google Chrome Stable on a private Linux host**, Groq, OpenRouter, Ollama and LM Studio. Choose the provider inside the message box.
 
-**0.1.1 preview** · [Windows downloads](https://github.com/syphonrr-glitch/LLM-Deck/releases)
+**0.2.0 preview** · [Windows downloads](https://github.com/syphonrr-glitch/LLM-Deck/releases)
 
 ## Get started
 
 1. Download the Windows x64 installer or portable executable. Both use the same Windows profile for settings and history. These preview builds are unsigned.
 2. Open the provider menu in the message box. Use your own Groq API key, connect OpenRouter in your browser or paste a key, or start a local model server. Choose **Load models**, then select a model. Ollama uses port 11434 and LM Studio uses 1234 on this PC.
 3. ChatGPT requires the private Linux service below. The release contains no shared server, account or credentials.
+
+### Getting around
+
+Use **Ctrl+N** for a new chat or **Ctrl+K** to search titles in the sidebar. The top bar switches between dark and light themes. Collapse the sidebar for more room. The four shortcuts below the composer add a starting phrase to your draft. You can edit it before sending. The provider menu stays in the composer.
 
 ### Working with files
 
