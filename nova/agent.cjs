@@ -191,11 +191,27 @@ async function serve(resuming=false){
       if(!await box.evaluate(el=>!(el.value||el.textContent||'').trim()))throw Error('Finish or clear the existing ChatGPT draft first.')
       if(q.op==='test'&&await visible(page.locator('[data-message-author-role="user"]')))throw Error('Open a blank new chat for the connection test.')
       const prompt=q.op==='test'?'Reply with OK.':q.text
-      if(typeof prompt!=='string'||!prompt.trim()||prompt.length>60000)throw Error('Enter a shorter message.')
+      if(typeof prompt!=='string'||(!prompt.trim()&&!q.image)||prompt.length>60000)throw Error('Enter a shorter message.')
       const replies=page.locator('[data-message-author-role="assistant"]')
       const before=await replies.count()
-      await box.fill(prompt,{timeout:3500})
+      const preview=page.getByRole('button',{name:/^remove (?:image\.|attachment|file)/i})
+      if(await visible(preview))throw Error('Finish the existing attachment in Chrome first.')
+      if(q.image){
+        if(q.op!=='send'||typeof q.image!=='string'||!q.image.startsWith('data:image/png;base64,iVBORw0KGgo'))throw Error('Choose a valid PNG.')
+        const buffer=Buffer.from(q.image.slice(22),'base64')
+        if(buffer.length>11*1024*1024)throw Error('Choose a smaller image.')
+        const input=page.locator('input[type=file]').first()
+        try{
+          await input.setInputFiles({buffer,name:'image.png',mimeType:'image/png'},{timeout:5000})
+          await preview.first().waitFor({state:'visible',timeout:18000})
+        }catch{throw Error('ChatGPT did not accept the image. Check the upload limit in Chrome.')}
+      }
+      if(prompt)await box.fill(prompt,{timeout:3500})
       const btn=page.locator('button[data-testid="send-button"],button#composer-submit-button').first()
+      if(q.image){
+        for(let i=0;i<80&&!await btn.isEnabled({timeout:600}).catch(()=>false);i++)await wait(300)
+        if(!await visible(preview)||!await btn.isEnabled().catch(()=>false))throw Error('Check your image in Chrome. The message was not submitted.')
+      }
       try{await btn.click({timeout:4500})}catch{throw Error('ChatGPT could not send. Check the message box and connection.')}
       const assistant=replies.nth(before)
       try{
@@ -219,7 +235,7 @@ async function serve(resuming=false){
     c.setEncoding('utf8');c.on('error',()=>{})
     c.on('data',async d=>{
       data+=d
-      if(data.length>260000)return c.destroy()
+      if(data.length>16500000)return c.destroy()
       if(!data.includes('\n'))return
       c.removeAllListeners('data')
       try{c.end(JSON.stringify(await handle(JSON.parse(data))))}
@@ -232,7 +248,7 @@ async function serve(resuming=false){
 function request(body){
   return new Promise((resolve,reject)=>{
     const c=net.createConnection(sock),buf=[]
-    c.setTimeout(135000,()=>c.destroy(Error('Timeout')))
+    c.setTimeout(165000,()=>c.destroy(Error('Timeout')))
     c.on('connect',()=>c.write(JSON.stringify(body)+'\n'))
     c.on('data',d=>buf.push(d));c.on('error',reject);c.on('end',()=>{try{resolve(JSON.parse(Buffer.concat(buf)))}catch{reject(Error('No server reply'))}})
   })
@@ -251,9 +267,9 @@ async function main(){
   if(['manual-test','manual-send','manual-new'].includes(q.op)){
     const state=await request({op:'status'})
     if(!state.active||state.mode!=='manual')throw Error('Reopen your Google Chrome session.')
-    const desktop=(op,text)=>{
+    const desktop=(op,text,image)=>{
       const r=spawnSync('/usr/bin/python3',[path.join(__dirname,'desktop.py')],{
-        input:JSON.stringify({op,text}),encoding:'utf8',timeout:120000,maxBuffer:2000000})
+        input:JSON.stringify({op,text,image}),encoding:'utf8',timeout:165000,maxBuffer:2000000})
       if(r.status!==0)throw Error('Open Chrome to check the chat. Check the Linux desktop helper before retrying.')
       const result=JSON.parse(r.stdout)
       if(result.error)throw Error(result.error)
@@ -266,7 +282,7 @@ async function main(){
       if(!/^OK[.!]?$/i.test(answer.reply.trim()))throw Error('Check the test reply in Chrome.')
       process.stdout.write(JSON.stringify({...state,desktopVerified:true})+'\n')
     }else{
-      const result=desktop(q.op==='manual-send'?'send':'new',q.text)
+      const result=desktop(q.op==='manual-send'?'send':'new',q.text,q.op==='manual-send'?q.image:undefined)
       process.stdout.write(JSON.stringify({...state,...result})+'\n')
     }
     return

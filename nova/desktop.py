@@ -1,4 +1,5 @@
 """Use the owner's private Linux display for explicit, signed-in ChatGPT actions only."""
+import base64
 import ctypes as C
 import dbus
 import fcntl
@@ -132,7 +133,7 @@ def press(p):
     a = iface(p, 'Action')
     require(str(a.GetName(0)) in ('press','click','activate') and a.DoAction(0))
 
-def paste(entry, doc, text):
+def paste(entry, doc, text, image=None):
     require(not entry_text(entry), 'Finish or clear the existing draft in Chrome first.')
     require(iface(entry,'Component').GrabFocus())
     time.sleep(.12)
@@ -142,10 +143,11 @@ def paste(entry, doc, text):
     x.XOpenDisplay.restype = C.c_void_p
     display = C.c_void_p(x.XOpenDisplay(None))
     require(display)
-    clip = subprocess.Popen([str(ROOT/'tools/usr/bin/xclip'), '-selection','clipboard','-quiet','-in'],
+    target = ['-target','image/png'] if image else []
+    clip = subprocess.Popen([str(ROOT/'tools/usr/bin/xclip'), '-selection','clipboard','-quiet','-in',*target],
                             stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     try:
-        clip.stdin.write(text.encode('utf8'))
+        clip.stdin.write(image if image else text.encode('utf8'))
         clip.stdin.close()
         time.sleep(.18)
         location(doc)
@@ -156,6 +158,9 @@ def paste(entry, doc, text):
         for key, down in [(ctrl,1),(v,1),(v,0),(ctrl,0)]:
             xt.XTestFakeKeyEvent(display,key,down,C.c_ulong(0))
         x.XFlush(display)
+        if image:
+            time.sleep(1.0)
+            return
         for _ in range(30):
             time.sleep(.1)
             if entry_text(entry) == norm(text):
@@ -165,6 +170,38 @@ def paste(entry, doc, text):
         x.XCloseDisplay(display)
         clip.terminate()
         clip.wait(timeout=2)
+
+def files(form):
+    return [p for p,r in walk(form) if r=='button' and name(p).lower().startswith(('remove ', 'delete file'))]
+
+def send_control(form):
+    for p,r in walk(form):
+        if r=='button' and name(p).lower() in ('send','send message','send prompt'):
+            if int(iface(p).GetState()[0]) & (1<<8):
+                return p
+
+def attached(form):
+    items = files(form)
+    return (len(items)==1 and name(items[0]).lower().startswith('remove image.') and
+            not any(r=='progress bar' for _,r in walk(form)))
+
+def add_image(app,doc,form,entry,data):
+    prefix='data:image/png;base64,'
+    require(isinstance(data,str) and data.startswith(prefix) and len(data)<16000000)
+    image=base64.b64decode(data[len(prefix):],validate=True)
+    require(image.startswith(b'\x89PNG\r\n\x1a\n') and len(image)<=11*1024*1024)
+    paste(entry,doc,'',image)
+    deadline = time.monotonic()+35
+    while time.monotonic()<deadline:
+        require(document(app)==doc)
+        if attached(form) and send_control(form):
+            time.sleep(.4)
+            if attached(form) and send_control(form):
+                return
+        if not files(form):
+            break
+        time.sleep(.4)
+    raise NotReady('ChatGPT did not accept the image. Check upload limits in Chrome. Nothing was sent to another provider.')
 
 def markers(main):
     turns = []
@@ -208,15 +245,16 @@ def turn_text(marker, want_copy=False):
         return ''
     return ''.join(content).strip()
 
-def response(main, before, text):
+def response(main, before, text, image=False):
     turns = markers(main)
     if len(turns) < before+2 or [x[0] for x in turns[-2:]] != ['you said','chatgpt said']:
         return ''
-    if norm(turn_text(turns[-2][1])) != norm(text):
+    sent = norm(turn_text(turns[-2][1]))
+    if sent != norm(text) and not (image and sent.endswith(norm(text))):
         return ''
     return turn_text(turns[-1][1], True)
 
-def wait_reply(app, previous, before, text):
+def wait_reply(app, previous, before, text, image=False):
     deadline = time.monotonic()+100
     while time.monotonic()<deadline:
         time.sleep(.65)
@@ -227,7 +265,7 @@ def wait_reply(app, previous, before, text):
             main = next((p for p,r in walk(doc, ('list','table','form','header')) if r=='landmark'
                          and iface(p).GetAttributes().get('tag')=='main'),None)
             if main:
-                reply = response(main,before,text)
+                reply = response(main,before,text,image)
                 if reply:
                     return {'reply':reply}
         except dbus.DBusException:
@@ -243,6 +281,7 @@ def run(q):
         time.sleep(.1)
     ui = controls(doc)
     e = composer(ui['form'])
+    require(not files(ui['form']), 'Finish or remove the existing attachment in Chrome first.')
     require(not entry_text(e), 'Finish or clear the existing draft in Chrome first.')
     if q.get('op') == 'check':
         return {'ready': True, 'new':location(doc)=='/'}
@@ -255,21 +294,30 @@ def run(q):
                 return {'ready':True}
         raise NotReady(CHECK)
     text = q.get('text','')
-    require(q.get('op')=='send' and isinstance(text,str) and 0<len(text.strip())<=60000 and '\0' not in text)
+    image=q.get('image')
+    require(q.get('op')=='send' and isinstance(text,str) and (text.strip() or image) and len(text)<=60000 and '\0' not in text)
     before = len(markers(ui['main']))
     previous = location(doc)
     require(not any(r=='button' and name(p).lower().startswith('stop') for p,r in walk(ui['form'])),
             'Wait for the current answer in Chrome.')
-    paste(e, doc, text)
+    form=ui['form']
+    if image:
+        add_image(app,doc,form,e,image)
+    if text:
+        paste(e, doc, text)
     for _ in range(12):
-        for p,r in walk(ui['form']):
-            if r == 'button' and name(p).lower() in ('send prompt','send message','send'):
-                require(document(app)==doc and entry_text(e)==norm(text))
-                press(p)
-                try:
-                    return wait_reply(app, previous, before, text)
-                except Exception:
-                    return {'error':'Message submitted. Open Chrome to check the answer before retrying.', 'submitted':True}
+        submit = send_control(form)
+        if submit:
+            require(document(app)==doc and entry_text(e)==norm(text))
+            if image:
+                require(attached(form), 'ChatGPT could not keep the image attached. Check Chrome before retrying.')
+            else:
+                require(not files(form))
+            press(submit)
+            try:
+                return wait_reply(app, previous, before, text, bool(image))
+            except Exception:
+                return {'error':'Message submitted. Open Chrome to check the answer before retrying.', 'submitted':True}
         time.sleep(.12)
     raise NotReady('Open Chrome to check the draft and Send button.')
 

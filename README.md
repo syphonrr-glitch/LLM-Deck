@@ -12,7 +12,11 @@ A Windows desktop chat workspace for ChatGPT in **Google Chrome Stable on a priv
 
 ### Working with files
 
-**Attach** adds text files up to 50 KB to a draft. Review and shorten large drafts before sending. For a JPEG, PNG or WebP image, choose a local vision model, Groq or OpenRouter and select **Read image**. LLM Deck asks before sending an image to a cloud provider. Look over the proposed description before sending the text to your chat model. Image reading needs a compatible model and its own access. It does not raise another provider’s usage limits.
+**Attach** adds text files up to 50 KB to a draft. Review and shorten large drafts before sending.
+
+**Images use ChatGPT only.** Choose ChatGPT, then attach a JPEG, PNG or WebP file or paste a single image with **Ctrl+V** in the composer. Review the preview and optionally type a message. **Remove** discards the preview. **Send** transfers the image to your private host and uploads it to ChatGPT. Images are converted to PNG locally and must fit within 11 MB and 24 megapixels. Images are never described or sent by a different provider.
+
+If uploads are unavailable or LLM Deck cannot confirm the attachment, it stops and keeps your draft. Check the site with **Show Chrome** before retrying. An attachment can reach ChatGPT before the message is submitted. Remove any existing draft there first.
 
 **Work** requests a complete Markdown draft. For API and local providers, use **Save as file** to review the destination. This preview does not execute AI-generated terminal commands or edit folders autonomously. ChatGPT's own tools depend on what the site makes available.
 
@@ -45,7 +49,7 @@ If verification fails, return to login or open a new, empty ChatGPT conversation
 
 - OpenRouter and Groq keys use Electron safeStorage on Windows. The app keeps API conversations, settings and local account labels in the Windows user profile. API conversations are plain JSON. Treat this directory as private. OpenRouter sign-in uses a temporary loopback callback and PKCE.
 - LLM Deck displays only the new ChatGPT messages sent from its composer and the corresponding text answers. The transcript stays in memory until you start another chat, disconnect or exit. Older ChatGPT history stays on the website. The Linux helper uses the dedicated X display’s clipboard temporarily for a draft, checks it before sending and does not sync the Windows clipboard. Copy actions explicitly write to the Windows clipboard. LLM Deck does not export browser cookies or copy the conversation into API history. A full-context notice may open a fresh chat when the site explicitly offers one. This does not transfer all context across ChatGPT sessions. API and local chats keep their visible history while sending a bounded portion for each request.
-- Only after the optional Playwright test passes, the host looks for specific English system alerts. When it recognises a limited upload, a small crop of the alert can be held briefly in server memory. Choose **Save warning** to save it locally. Alerts that use other layouts or languages can be missed. A rate limit never triggers an automatic switch to a paid provider. In regular Chrome, use **Show Chrome** for site notices. Images are described with the separate reader.
+- Only after the optional Playwright test passes, the host looks for specific English system alerts. When it recognises a limited upload, a small crop of the alert can be held briefly in server memory. Choose **Save warning** to save it locally. Alerts that use other layouts or languages can be missed. A rate limit never triggers an automatic switch to a paid provider. In regular Chrome, use **Show Chrome** for site notices.
 - Use the live browser in keeping with [OpenAI’s terms](https://openai.com/policies/terms-of-use/). LLM Deck is independent and is not an official client.
 
 ## Development

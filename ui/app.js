@@ -3,7 +3,7 @@ const $=id=>document.getElementById(id),{call}=window.deck
 const names={chatgpt:'ChatGPT',groq:'Groq',router:'OpenRouter',ollama:'Ollama',studio:'LM Studio'}
 const local=id=>id==='ollama'||id==='studio'
 let prefs=await call('init'),threads=prefs.history,current,provider='chatgpt',working=false,busy=false,photo='',connected=false,testing=false,session=false,saved=false,rfb,channel,streamed=false
-const remote=(op,text)=>call('remote',{op,text})
+const remote=(op,text,image)=>call('remote',{op,text,image})
 const button=(text,click)=>{let b=document.createElement('button');b.textContent=text;b.onclick=click;return b}
 function say(s='',ok=false){$('notice').textContent=s;$('notice').hidden=!s;$('notice').className=ok?'ok':''}
 const warn=e=>say(e.message||String(e))
@@ -22,7 +22,7 @@ window.deck.notice(n=>{
   const message={upload:'ChatGPT reported that image and file uploads are limited',storage:'ChatGPT storage is full',generation:'ChatGPT image generation is limited',quota:'ChatGPT usage limit reached',context:'This conversation is full'}[n.kind]
   if(!message)return
   say(message+(n.time?' until '+n.time:'')+'.')
-  if(n.kind==='upload')$('notice').append(button('Read image instead',()=>$('attach').click()))
+  if(n.kind==='upload'&&photo)$('photoNote').textContent='ChatGPT reported an upload limit. Remove this image or try later.'
   if(n.canSave&&n.kind==='upload')$('notice').append(button('Save warning',async()=>{if(await call('saveNotice'))say('Saved the cropped warning.',true)}))
   $('notice').append(button('Dismiss',()=>say()))
 })
@@ -45,7 +45,10 @@ function show(){
   if(!busy)$('send').disabled=testing
   $('prompt').disabled=busy||testing
   $('state').textContent=online?'Connected · '+label():web?'Google Chrome · '+prefs.host.host:session&&testing?'Connecting…':'On this PC'
-  $('prompt').placeholder=online?'Message ChatGPT':'Message LLM Deck'
+  $('prompt').placeholder=online?'Message ChatGPT or paste an image with Ctrl+V':'Message LLM Deck'
+  $('attach').disabled=busy||testing
+  $('dropPic').disabled=busy||testing
+  $('file').accept=(provider==='chatgpt'?'.png,.jpg,.jpeg,.webp,':'')+'.txt,.md,.csv,.json,.log,.js,.ts,.py,.html,.css,.xml,.yml,.yaml'
   $('send').textContent=busy?(provider==='chatgpt'?'Sending…':'Stop'):provider==='chatgpt'&&!connected?'Connect ChatGPT':'Send ↑'
   $('connect').textContent=connected?(saved?'New ChatGPT chat':'Save account'):'Connect ChatGPT'
   $('connect').disabled=busy||testing
@@ -61,7 +64,7 @@ function show(){
   $('remove').hidden=!prefs.keys.includes(provider)
   $('oauth').hidden=provider!=='router'
   $('providers').replaceChildren(...Object.keys(names).map(id=>{const b=button(names[id],()=>select(id));b.className=id===provider?'on':'';return b}))
-  $('list').replaceChildren(...threads.map(t=>{const b=button(t.title,()=>{if(busy)return;current=t;select(t.provider);$('panel').hidden=true;render()});b.className=t===current&&provider===t.provider?'on':'';return b}))
+  $('list').replaceChildren(...threads.map(t=>{const b=button(t.title,()=>{if(busy||testing)return;if(photo)return select(t.provider);current=t;select(t.provider);$('panel').hidden=true;render()});b.className=t===current&&provider===t.provider?'on':'';return b}))
 }
 function render(){
   show()
@@ -77,6 +80,12 @@ function render(){
   for(const m of current.turns){
     const item=document.createElement('div');item.className='message '+(m.role==='user'?'question':'answer')
     if(m.role==='assistant'){const head=document.createElement('b');head.textContent=m.model||'LLM Deck';item.append(head)}
+    if(m.image&&m.role==='user'&&provider==='chatgpt'){
+      const img=document.createElement('img')
+      img.className='sentPic';img.alt='Image sent to ChatGPT';img.src=m.image
+      if(m.content)img.style.marginBottom='8px'
+      item.append(img)
+    }
     item.append(document.createTextNode(m.content))
     if(m.role==='assistant'){
       const row=document.createElement('div');row.className='row'
@@ -93,6 +102,7 @@ function render(){
 }
 function select(id){
   if(busy||testing)return
+  if(photo&&id!=='chatgpt'){$('panel').hidden=true;return say('Remove the image before switching. Only ChatGPT accepts images.')}
   const previous=provider
   if(previous!==id&&viewOpen)hideChrome()
   provider=id
@@ -267,7 +277,7 @@ async function fresh(){
     catch(e){$('panel').hidden=true;return warn(e)}
     finally{testing=false;show()}
   }
-  current=null;$('prompt').value='';$('panel').hidden=true;render();say();$('prompt').focus()
+  current=null;clearImage();$('prompt').value='';$('panel').hidden=true;render();say();$('prompt').focus()
 }
 $('fresh').onclick=fresh
 $('select').onclick=()=>{$('panel').hidden=!$('panel').hidden}
@@ -283,63 +293,79 @@ $('oauth').onclick=async()=>{
   say('Approve OpenRouter in your browser.',true)
   await call('router');prefs.keys=(await call('init')).keys;show();say('OpenRouter connected.',true)
 }
-async function models(image=false){
-  const id=image?$('reader').value:provider
-  const field=image?'visionModel':'model', list=image?'visions':'models'
+$('fetchModels').onclick=async()=>{
+  const id=provider
   say('Checking available models…',true)
   const ids=await call('api',{op:'models',provider:id})
-  if(id!==(image?$('reader').value:provider))return
-  $(list).replaceChildren(...ids.map(id=>new Option(id,id)))
-  if(!$(field).value&&ids.length===1)$(field).value=ids[0]
-  $(field).focus()
-  try{$(field).showPicker()}catch{}
-  say(ids.length?ids.length+' models available. '+(image?'Choose a model with image input.':'Select a model from the list.'):'No installed models found.',true)
+  if(id!==provider)return
+  $('models').replaceChildren(...ids.map(id=>new Option(id,id)))
+  if(!$('model').value&&ids.length===1)$('model').value=ids[0]
+  $('model').focus()
+  try{$('model').showPicker()}catch{}
+  say(ids.length?ids.length+' models available. Select a model from the list.':'No installed models found.',true)
 }
-$('fetchModels').onclick=()=>models()
-$('fetchVisions').onclick=()=>models(true)
 $('model').onchange=()=>localStorage.setItem('model-'+provider,$('model').value.trim())
-function privacy(){
-  const id=$('reader').value
-  $('privacy').textContent=local(id)?'Use a locally loaded vision model. Check the description before you send it.':'Read image sends only this picture to '+names[id]+'. Charges may apply. Review the description before sending.'
-  $('visionModel').value=localStorage.getItem('vision-'+id)||localStorage.getItem('model-'+id)||''
-  $('visions').replaceChildren()
+let preparing=false
+function clearImage(){
+  photo=''
+  $('attachment').hidden=true
+  $('thumbnail').removeAttribute('src')
+  $('picture').textContent=''
 }
-$('reader').onchange=privacy
+$('dropPic').onclick=()=>{clearImage();say();$('prompt').focus()}
+async function addImage(f,pasted=false){
+  $('panel').hidden=true
+  if(provider!=='chatgpt')return say('Images are only available with ChatGPT. Choose ChatGPT to attach or paste an image.')
+  if(busy||testing||preparing)return say('Wait for the current request before adding an image.')
+  if(photo)return say('One image per message. Remove the current image before adding another.')
+  if(!['image/jpeg','image/png','image/webp'].includes(f.type)||!f.size||f.size>11*1024*1024)return say('Choose a PNG, JPEG or WebP image under 11 MB.')
+  preparing=true
+  let bitmap
+  try{
+    bitmap=await createImageBitmap(f)
+    if(bitmap.width*bitmap.height>24000000)throw Error('Choose a smaller image up to 24 megapixels.')
+    const canvas=document.createElement('canvas')
+    canvas.width=bitmap.width;canvas.height=bitmap.height
+    canvas.getContext('2d').drawImage(bitmap,0,0)
+    const image=canvas.toDataURL('image/png')
+    if(!image.startsWith('data:image/png;base64,')||image.length>15379136)throw Error('The PNG is larger than 11 MB. Choose a smaller image.')
+    if(provider!=='chatgpt'||busy||testing)return
+    photo=image
+    $('picture').textContent=pasted?'Pasted image':f.name
+    $('photoNote').textContent='Only sent to ChatGPT when you press Send.'
+    $('thumbnail').src=photo
+    $('attachment').hidden=false
+    $('prompt').focus();say()
+  }catch(e){say(e.name==='InvalidStateError'?'This image could not be opened.':e.message)}
+  finally{bitmap?.close();preparing=false}
+}
+document.addEventListener('paste',e=>{
+  if($('compose').hidden||document.querySelector('dialog[open]')||e.target.closest('input,select,[contenteditable],#canvas'))return
+  const files=[...(e.clipboardData?.files||[])].filter(f=>f.type.startsWith('image/'))
+  if(!files.length)return
+  e.preventDefault()
+  if(files.length!==1)return say('Paste one image at a time.')
+  addImage(files[0],true)
+},true)
 $('attach').onclick=()=>$('file').click()
 $('file').onchange=async()=>{
   const f=$('file').files[0];$('file').value=''
   if(!f)return
   $('panel').hidden=true
-  if(['image/jpeg','image/png','image/webp'].includes(f.type)){
-    if(f.size>11*1024*1024)return say('Choose an image under 11 MB.')
-    const reader=new FileReader()
-    reader.onload=()=>{photo=reader.result;$('vision').hidden=false;$('picture').textContent=f.name;privacy()}
-    reader.readAsDataURL(f)
-  }else if(/\.(txt|md|csv|json|log|js|ts|py|html|css|xml|ya?ml)$/i.test(f.name)&&f.size<=50000){
+  if(f.type.startsWith('image/'))return addImage(f)
+  if(/\.(txt|md|csv|json|log|js|ts|py|html|css|xml|ya?ml)$/i.test(f.name)&&f.size<=50000){
     $('prompt').value+='\n\nFile: '+f.name+'\n'+await f.text()
     say('File text added to your draft. Review it before sending.',true)
-  }else say('Choose a text file under 50 KB, PNG, JPG or WebP.')
-}
-$('dropPic').onclick=()=>{photo='';$('vision').hidden=true}
-$('decode').onclick=async()=>{
-  const id=$('reader').value,model=$('visionModel').value.trim(),image=photo
-  if(!model)return say('Choose a vision model first.')
-  if(!local(id)&&!confirm('Send this image to '+names[id]+' for a description?'))return
-  localStorage.setItem('vision-'+id,model);$('decode').disabled=true;say('Reading image…',true)
-  try{
-    const result=await call('api',{op:'vision',provider:id,model,image})
-    if(photo!==image)return
-    $('prompt').value+='\n\nImage description ('+model+'):\n'+result
-    $('dropPic').click();say('Description added. Review the text before sending.',true)
-  }finally{$('decode').disabled=false}
+  }else say(provider==='chatgpt'?'Choose a text file under 50 KB, PNG, JPEG or WebP.':'Choose a text file under 50 KB. Only ChatGPT accepts images.')
 }
 async function sendMessage(){
   if(testing)return
   if(busy)return call('abort')
   if(provider==='chatgpt'&&!connected)return start()
   const text=$('prompt').value.trim(),model=$('model').value.trim()
-  if(photo)return say('Read or remove the image first.')
-  if(!text)return $('prompt').focus()
+  if(preparing)return say('Wait for the image preview.')
+  if(photo&&provider!=='chatgpt')return say('Only ChatGPT accepts images.')
+  if(!text&&!photo)return $('prompt').focus()
   if(provider==='chatgpt'&&text.length>59000)return say('Please shorten the message to 59,000 characters or fewer.')
   if(text.length>20000&&provider!=='chatgpt')return say('Please shorten this message to 20,000 characters or fewer.')
   if(provider!=='chatgpt'&&!model){$('panel').hidden=false;return say('Choose a model first.')}
@@ -352,11 +378,12 @@ async function sendMessage(){
       webThread??={provider:'chatgpt',turns:[]}
       current=webThread
       const prior=current.turns
-      current.turns=[...prior,{role:'user',content:text}];render()
+      current.turns=[...prior,{role:'user',content:text,image:photo}];render()
       try{
-        const r=await remote(manual?'manual-send':'send',(working?'Draft a complete Markdown document for this request.\n':'')+text)
+        const r=await remote(manual?'manual-send':'send',(working?'Draft a complete Markdown document for this request.\n':'')+text,photo||undefined)
         if(typeof r.reply!=='string'||!r.reply)throw Error('Open Chrome to check the answer before retrying.')
         current.turns.push({role:'assistant',model:'ChatGPT',content:r.reply})
+        clearImage()
       }catch(e){current.turns=prior;throw e}
     }else{
       const id=provider

@@ -34,7 +34,7 @@ function rpc(q){
   return new Promise((resolve,reject)=>{
     const p=ssh('rpc')
     let out='',err=''
-    const abort=setTimeout(()=>p.kill(),155000)
+    const abort=setTimeout(()=>p.kill(),190000)
     p.on('error',()=>reject(Error('Could not start Windows OpenSSH.')))
     p.stdout.on('data',d=>out+=d)
     p.stderr.on('data',d=>err+=d)
@@ -119,7 +119,8 @@ async function command(action,d={}){
     }
     case 'remote':{
       if(!['start','status','test','save','once','send','end','new','forget','login','manual','manual-save','manual-once','manual-test','manual-send','manual-new'].includes(d.op))throw Error('Unknown browser operation.')
-      const r=await rpc({op:d.op,text:d.text})
+      if(d.image&&(!['manual-send','send'].includes(d.op)||typeof d.image!=='string'||d.image.length>16000000||!d.image.startsWith('data:image/png;base64,iVBORw0KGgo')))throw Error('Choose a PNG, JPEG or WebP image under 11 MB.')
+      const r=await rpc({op:d.op,text:d.text,image:d.image})
       if(d.op==='start')watch()
       if(['forget','end'].includes(d.op))detach()
       return r

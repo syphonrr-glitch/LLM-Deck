@@ -20,10 +20,13 @@
 <div class="row" id="secrets"><input type="password" id="key" autocomplete="off" placeholder="API key"><button id="store">Save key</button><button id="oauth">Connect account</button><button id="remove">Forget key</button></div>
 <div class="row"><input id="model" list="models" placeholder="Choose or enter a model ID"><datalist id="models"></datalist><button id="fetchModels">Load models</button></div>
 </div></div>
-<div id="vision" hidden><div class="row"><b id="picture"></b><span class="push"></span><button id="dropPic">Remove</button></div>
-<div class="row"><select id="reader" aria-label="Image reader"><option value="ollama">Ollama · local</option><option value="studio">LM Studio · local</option><option value="groq">Groq</option><option value="router">OpenRouter</option></select><input id="visionModel" list="visions" placeholder="Vision model ID"><datalist id="visions"></datalist><button id="fetchVisions">Models</button><button id="decode">Read image</button></div><small id="privacy"></small></div>
+<div id="attachment" hidden>
+  <img id="thumbnail" alt="Image ready to send">
+  <div><b id="picture"></b><small id="photoNote">Only sent to ChatGPT when you press Send.</small></div>
+  <span class="push"></span><button id="dropPic" aria-label="Remove image">Remove</button>
+</div>
 <textarea id="prompt" aria-label="Message" rows="2" placeholder="Message LLM Deck"></textarea>
-<div class="row buttons"><button id="select">ChatGPT　⌄</button><button id="attach" title="Read a file or image">＋ Attach</button><input type="file" id="file" hidden accept=".png,.jpg,.jpeg,.webp,.txt,.md,.csv,.json,.log,.js,.ts,.py,.html,.css,.xml,.yml,.yaml"><button id="work" aria-pressed="false">Work</button><span class="push"></span><button id="copyDraft" hidden>Copy draft</button><button id="send" class="primary">Connect ChatGPT</button></div>
+<div class="row buttons"><button id="select">ChatGPT　⌄</button><button id="attach" title="Add a text file, or attach an image for ChatGPT. Use Ctrl+V to paste an image.">＋ Attach</button><input type="file" id="file" hidden accept=".png,.jpg,.jpeg,.webp,.txt,.md,.csv,.json,.log,.js,.ts,.py,.html,.css,.xml,.yml,.yaml"><button id="work" aria-pressed="false">Work</button><span class="push"></span><button id="copyDraft" hidden>Copy draft</button><button id="send" class="primary">Connect ChatGPT</button></div>
 </div>
 </section></main>
 <dialog id="hostDialog"><h2>Connection settings</h2><p>Use your own Linux account with the LLM Deck service installed. The server hosts a signed-in Google Chrome window. Only use a host you trust.</p>

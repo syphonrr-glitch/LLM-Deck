@@ -26,16 +26,15 @@ test('no requests for missing keys, unknown hosts, or Ollama cloud models',async
   await assert.rejects(api({provider:'constructor',model:'x'}),/provider/)
   await assert.rejects(api({provider:'ollama',model:'x:cloud'}),/locally/)
 })
-test('one reviewed image and no conversation sent to reader',async t=>{
-  t.mock.method(global,'fetch',async(url,options)=>{
-    assert.equal(url,'http://127.0.0.1:11434/v1/chat/completions')
-    const payload=JSON.parse(options.body)
-    assert.equal(payload.messages.length,1);assert.equal(payload.messages[0].content[1].type,'image_url')
-    assert.ok(!options.body.includes('previous detail'))
-    return Response.json({choices:[{message:{content:'a test'}}]})
-  })
-  const got=await api({provider:'ollama',model:'v',turns:[{role:'user',content:'previous detail'}],image:'data:image/png;base64,YWJj'})
-  assert.equal(got,'a test')
+test('only ChatGPT may receive images, even when a provider has an API key',async t=>{
+  const calls=t.mock.method(global,'fetch',async()=>{throw Error('Unexpected network request')})
+  for(const provider of ['groq','router','ollama','studio']){
+    const base={provider,model:'v',key:'dummy',turns:[]}
+    await assert.rejects(api({...base,image:'data:image/png;base64,YWJj'}),/only available through ChatGPT/)
+    await assert.rejects(api({...base,op:'vision'}),/only available through ChatGPT/)
+    await assert.rejects(api({...base,turns:[{role:'user',content:[{type:'image_url'}]}]}),/only available through ChatGPT/)
+  }
+  assert.equal(calls.mock.calls.length,0)
 })
 test('a rate limit pauses the request and does not switch provider',async t=>{
   const calls=t.mock.method(global,'fetch',async()=>Response.json({error:{message:'try later'}},{status:429}))
