@@ -1,13 +1,16 @@
 name: Windows preview
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/windows.yml]
 
 permissions:
   contents: read
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Publish Windows preview 0.1.0')
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
