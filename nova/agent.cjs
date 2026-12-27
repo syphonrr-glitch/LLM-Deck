@@ -1,7 +1,7 @@
 'use strict';
 // Runs under the owner's Linux account. Only a private Unix socket is used.
 const fs=require('node:fs'), path=require('node:path'), net=require('node:net')
-const {spawn,execFileSync}=require('node:child_process')
+const {spawn,execFileSync,spawnSync}=require('node:child_process')
 // Playwright calls its CDP driver "chromium" for all Chrome channels.
 const {chromium:chromeDriver}=require('playwright-core')
 const {classify}=require('./notices.cjs')
@@ -184,7 +184,7 @@ async function serve(resuming=false){
         throw Error('Sign-in is not confirmed. Finish signing in on ChatGPT, then press Done. If signed in, expand the ChatGPT sidebar and retry.')
       }
       if(q.op==='send'&&!tested)throw Error('Check the connection first.')
-      // Never read conversations or authentication fields. Test only UI state.
+      // Only return a newly completed response to the current user request.
       const box=page.locator('#prompt-textarea[contenteditable=true],textarea#prompt-textarea').first()
       if(!await visible(box)||!await box.isEditable())throw Error('Open a ChatGPT chat with a ready message box.')
       if(await visible(page.locator('[data-testid="stop-button"]')))throw Error('Wait for the current answer.')
@@ -192,18 +192,24 @@ async function serve(resuming=false){
       if(q.op==='test'&&await visible(page.locator('[data-message-author-role="user"]')))throw Error('Open a blank new chat for the connection test.')
       const prompt=q.op==='test'?'Reply with OK.':q.text
       if(typeof prompt!=='string'||!prompt.trim()||prompt.length>60000)throw Error('Enter a shorter message.')
+      const replies=page.locator('[data-message-author-role="assistant"]')
+      const before=await replies.count()
       await box.fill(prompt,{timeout:3500})
       const btn=page.locator('button[data-testid="send-button"],button#composer-submit-button').first()
       try{await btn.click({timeout:4500})}catch{throw Error('ChatGPT could not send. Check the message box and connection.')}
-      if(q.op==='send')return status()
-      const assistant=page.locator('[data-message-author-role="assistant"]').last()
+      const assistant=replies.nth(before)
       try{
         await assistant.waitFor({state:'visible',timeout:35000})
         await page.locator('[data-testid="stop-button"]').first().waitFor({state:'hidden',timeout:30000})
         await wait(600)
         if(!await visible(assistant)||await visible(page.locator('[data-testid="conversation-turn-error"],[data-testid="error-message"]'))||!await signedIn())throw Error()
+        if(q.op==='send'){
+          const reply=(await assistant.innerText({timeout:3000})).trim()
+          if(!reply)throw Error()
+          return {...status(),reply}
+        }
         tested=true
-      }catch{throw Error('No completed response confirmed. Check the ChatGPT window. A limit, sign-in check or site change may have blocked this test.')}
+      }catch{throw Error('Message submitted. Open Chrome to check the answer before retrying.')}
       // The user sees the reply and confirms that it is a real answer before saving.
       return status()
     }finally{busy=false}
@@ -226,7 +232,7 @@ async function serve(resuming=false){
 function request(body){
   return new Promise((resolve,reject)=>{
     const c=net.createConnection(sock),buf=[]
-    c.setTimeout(78000,()=>c.destroy(Error('Timeout')))
+    c.setTimeout(135000,()=>c.destroy(Error('Timeout')))
     c.on('connect',()=>c.write(JSON.stringify(body)+'\n'))
     c.on('data',d=>buf.push(d));c.on('error',reject);c.on('end',()=>{try{resolve(JSON.parse(Buffer.concat(buf)))}catch{reject(Error('No server reply'))}})
   })
@@ -241,7 +247,31 @@ async function main(){
     return
   }
   const q=op==='rpc'?JSON.parse(fs.readFileSync(0,'utf8')):{op}
-  // This is a user-confirmed session. It must never report that a Playwright test passed.
+  // Use the private display only for an explicit user action. Keep the live browser open.
+  if(['manual-test','manual-send','manual-new'].includes(q.op)){
+    const state=await request({op:'status'})
+    if(!state.active||state.mode!=='manual')throw Error('Reopen your Google Chrome session.')
+    const desktop=(op,text)=>{
+      const r=spawnSync('/usr/bin/python3',[path.join(__dirname,'desktop.py')],{
+        input:JSON.stringify({op,text}),encoding:'utf8',timeout:120000,maxBuffer:2000000})
+      if(r.status!==0)throw Error('Open Chrome to check the chat. Check the Linux desktop helper before retrying.')
+      const result=JSON.parse(r.stdout)
+      if(result.error)throw Error(result.error)
+      return result
+    }
+    if(q.op==='manual-test'){
+      const current=desktop('check')
+      if(!current.new)desktop('new')
+      const answer=desktop('send','Reply with OK.')
+      if(!/^OK[.!]?$/i.test(answer.reply.trim()))throw Error('Check the test reply in Chrome.')
+      process.stdout.write(JSON.stringify({...state,desktopVerified:true})+'\n')
+    }else{
+      const result=desktop(q.op==='manual-send'?'send':'new',q.text)
+      process.stdout.write(JSON.stringify({...state,...result})+'\n')
+    }
+    return
+  }
+  // A confirmed regular Chrome session never reports a Playwright test result.
   if(q.op==='manual-save'||q.op==='manual-once'){
     const current=await request({op:'status'})
     if(current.mode!=='manual'||!current.active)throw Error('Return to normal Google Chrome before confirming a manual test.')

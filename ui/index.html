@@ -3,14 +3,14 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'none'; img-src 'self' data: blob:; object-src 'none'; frame-src 'none'; base-uri 'none'">
 <title>LLM Deck</title><link rel="stylesheet" href="app.css"></head>
 <body>
-<header><div class="brand"><img src="icon.png" alt="">LLM Deck</div><small id="state">On this PC</small><span class="push"></span><button id="settings">Connection settings</button></header>
+<header><div class="brand"><img src="icon.png" alt="">LLM Deck</div><small id="state">On this PC</small><span class="push"></span><button id="toggleChrome" class="outline" hidden>Show Chrome</button><button id="settings">Connection settings</button></header>
 <main>
 <aside><button id="fresh" class="outline">＋　New chat</button><h4>Conversations</h4><div id="list"></div><footer>Local history<br><span id="build">LLM Deck · 0.1.0</span></footer></aside>
 <section id="workspace">
 <div id="messages"></div>
 <div id="viewer" hidden><div id="canvas"></div><div id="loading">Opening your private session…</div></div>
 <div id="notice" role="status" hidden></div>
-<div id="access" hidden><div><b id="phase">Sign in to ChatGPT</b><small id="hint">Send a test directly on the page, then select Done to confirm a reply.</small></div><div class="row"><button id="cancel">Cancel</button><button id="retryLogin" hidden>Normal Chrome</button><button id="auto">Test with Playwright</button><button id="done" class="primary">Done</button></div></div>
+<div id="access" hidden><div><b id="phase">Sign in to ChatGPT</b><small id="hint">Send a test directly on the page, then select Done to confirm a reply.</small></div><div class="row"><button id="cancel">Cancel</button><button id="retryLogin" hidden>Normal Chrome</button><button id="confirmReply" hidden>I checked a reply</button><button id="auto">Test with Playwright</button><button id="done" class="primary">Done</button></div></div>
 <div id="compose">
 <div id="panel" hidden>
 <div class="row"><b>Choose a provider</b><span class="push"></span><button id="closePanel">Close</button></div>
@@ -23,7 +23,7 @@
 <div id="vision" hidden><div class="row"><b id="picture"></b><span class="push"></span><button id="dropPic">Remove</button></div>
 <div class="row"><select id="reader" aria-label="Image reader"><option value="ollama">Ollama · local</option><option value="studio">LM Studio · local</option><option value="groq">Groq</option><option value="router">OpenRouter</option></select><input id="visionModel" list="visions" placeholder="Vision model ID"><datalist id="visions"></datalist><button id="fetchVisions">Models</button><button id="decode">Read image</button></div><small id="privacy"></small></div>
 <textarea id="prompt" aria-label="Message" rows="2" placeholder="Message LLM Deck"></textarea>
-<div class="row buttons"><button id="select">ChatGPT　⌄</button><button id="attach" title="Read a file or image">＋ Attach</button><input type="file" id="file" hidden accept=".png,.jpg,.jpeg,.webp,.txt,.md,.csv,.json,.log,.js,.ts,.py,.html,.css,.xml,.yml,.yaml"><button id="work" aria-pressed="false">Work</button><span class="push"></span><button id="send" class="primary">Connect ChatGPT</button></div>
+<div class="row buttons"><button id="select">ChatGPT　⌄</button><button id="attach" title="Read a file or image">＋ Attach</button><input type="file" id="file" hidden accept=".png,.jpg,.jpeg,.webp,.txt,.md,.csv,.json,.log,.js,.ts,.py,.html,.css,.xml,.yml,.yaml"><button id="work" aria-pressed="false">Work</button><span class="push"></span><button id="copyDraft" hidden>Copy draft</button><button id="send" class="primary">Connect ChatGPT</button></div>
 </div>
 </section></main>
 <dialog id="hostDialog"><h2>Connection settings</h2><p>Use your own Linux account with the LLM Deck service installed. The server hosts a signed-in Google Chrome window. Only use a host you trust.</p>

@@ -7,8 +7,13 @@ const remote=(op,text)=>call('remote',{op,text})
 const button=(text,click)=>{let b=document.createElement('button');b.textContent=text;b.onclick=click;return b}
 function say(s='',ok=false){$('notice').textContent=s;$('notice').hidden=!s;$('notice').className=ok?'ok':''}
 const warn=e=>say(e.message||String(e))
-let lastNotice='',lastSeen=0,manual=false
-const manualHint='Send a test directly on the page. When you see a reply in your signed-in chat, click Done.'
+let lastNotice='',lastSeen=0,manual=false,viewOpen=false,webThread=null,desktopVerified=false
+const manualHint='Sign in on this page. Done sends “Reply with OK.” in a new chat and checks the answer.'
+async function copy(text){
+  if(!text)return $('prompt').focus()
+  await call('copy',{text})
+  say('Copied to the Windows clipboard.',true)
+}
 window.deck.notice(n=>{
   if(!connected||provider!=='chatgpt')return
   const key=JSON.stringify(n)
@@ -24,19 +29,27 @@ window.deck.notice(n=>{
 window.addEventListener('unhandledrejection',e=>warn(e.reason))
 function label(){return localStorage.getItem('account')||'ChatGPT account'}
 function show(){
-  const web=provider==='chatgpt'&&session
+  const online=provider==='chatgpt'&&session&&connected
+  const web=provider==='chatgpt'&&session&&viewOpen
+  document.body.classList.toggle('connected',online)
+  $('toggleChrome').hidden=!online
+  $('toggleChrome').textContent=viewOpen?'Hide Chrome':'Show Chrome'
+  $('toggleChrome').disabled=busy
+  $('copyDraft').hidden=!online
+  $('fresh').disabled=busy||testing
+  $('select').disabled=busy||testing
   document.body.classList.toggle('web',web)
   document.body.classList.toggle('live',web&&connected)
   $('viewer').hidden=!web;$('messages').hidden=web;$('access').hidden=!web||connected
   $('compose').hidden=web&&!connected
-  $('state').textContent=web?(connected?(manual?'Google Chrome · ':'Connected · ')+label():'Google Chrome · '+prefs.host.host):'On this PC'
-  $('prompt').placeholder=web&&manual?'Chat directly above, or prepare a draft here':'Message LLM Deck'
+  if(!busy)$('send').disabled=testing
+  $('prompt').disabled=busy||testing
+  $('state').textContent=online?'Connected · '+label():web?'Google Chrome · '+prefs.host.host:session&&testing?'Connecting…':'On this PC'
+  $('prompt').placeholder=online?'Message ChatGPT':'Message LLM Deck'
   $('send').textContent=busy?(provider==='chatgpt'?'Sending…':'Stop'):provider==='chatgpt'&&!connected?'Connect ChatGPT':'Send ↑'
   $('connect').textContent=connected?(saved?'New ChatGPT chat':'Save account'):'Connect ChatGPT'
-  if(web&&manual&&connected){
-    $('send').textContent='Copy draft'
-    if(saved)$('connect').textContent='Return to chat'
-  }
+  $('connect').disabled=busy||testing
+  $('end').disabled=busy||testing
   $('end').hidden=!session
   $('end').textContent=saved?'Forget account':'Disconnect'
   $('sessionLabel').textContent=connected?label()+(saved?' · Saved':' · Temporary'):'Private browser session'
@@ -57,7 +70,7 @@ function render(){
   if(!current||current.provider!==provider||!current.turns.length){
     const empty=document.createElement('div');empty.className='empty'
     empty.innerHTML='<img src="icon.png" alt=""><h1>What are we working on?</h1><p></p>'
-    empty.querySelector('p').textContent=provider==='chatgpt'?'Sign in to ChatGPT on your own server, or choose another model below.':'Attach a file, ask a question or use Work to draft a document.'
+    empty.querySelector('p').textContent=provider==='chatgpt'?(connected?'Send a message here to continue in your active ChatGPT chat. Use New chat to start fresh.':'Sign in to ChatGPT on your own server, or choose another model below.'):'Attach a file, ask a question or use Work to draft a document.'
     root.append(empty)
     return
   }
@@ -67,27 +80,50 @@ function render(){
     item.append(document.createTextNode(m.content))
     if(m.role==='assistant'){
       const row=document.createElement('div');row.className='row'
-      row.append(button('Copy',async()=>{await navigator.clipboard.writeText(m.content);say('Copied.',true)}),button('Save as file',async()=>{if(await call('export',{text:m.content}))say('File saved.',true)}))
+      row.append(button('Copy',()=>copy(m.content)),button('Save as file',async()=>{if(await call('export',{text:m.content}))say('File saved.',true)}))
       item.append(row)
     }
     root.append(item)
   }
+  if(busy&&provider==='chatgpt'){
+    const wait=document.createElement('div')
+    wait.className='message pending';wait.textContent='Waiting for ChatGPT…';root.append(wait)
+  }
   root.scrollTop=root.scrollHeight
 }
 function select(id){
-  if(busy)return
+  if(busy||testing)return
   const previous=provider
+  if(previous!==id&&viewOpen)hideChrome()
   provider=id
+  if(id==='chatgpt')current=webThread
   $('key').value='';$('models').replaceChildren();$('model').value=localStorage.getItem('model-'+id)||''
   if(current?.provider!==id)current=null
   if(previous!==id)say()
   render()
 }
 function detach(){
-  const old=rfb;rfb=null;streamed=false
+  const old=rfb;rfb=null;streamed=false;channel=null
   old?.disconnect()
+  $('canvas').replaceChildren()
   call('hide').catch(()=>{})
 }
+function hideChrome(){
+  viewOpen=false
+  if(rfb)detach()
+}
+function ready(){
+  connected=true
+  hideChrome();current=webThread;render()
+  $('prompt').focus()
+}
+$('toggleChrome').onclick=()=>{
+  if(!connected||busy||testing)return
+  $('panel').hidden=true
+  if(viewOpen){hideChrome();render();$('prompt').focus()}
+  else{viewOpen=true;show();attach()}
+}
+$('copyDraft').onclick=()=>copy($('prompt').value)
 function attach(){
   detach()
   const target=$('canvas');target.replaceChildren()
@@ -104,7 +140,7 @@ function attach(){
   client.addEventListener('connect',()=>{if(rfb===client){streamed=true;$('loading').hidden=true;$('done').disabled=false;client.focus()}})
   client.addEventListener('disconnect',()=>{
     if(rfb!==client)return
-    streamed=false;connected=false;session=false;render()
+    streamed=false;viewOpen=false;connected=false;session=false;render()
     say('The private window closed. Use Connect ChatGPT to reopen it.')
   })
   call('view').catch(warn)
@@ -114,7 +150,8 @@ async function start(){
   if(testing)return
   testing=true
   $('panel').hidden=true;say()
-  session=true;connected=false;provider='chatgpt';show()
+  session=true;connected=false;viewOpen=false;provider='chatgpt';show()
+  $('confirmReply').hidden=true
   $('done').disabled=true;$('cancel').disabled=true
   $('loading').hidden=false;$('loading').textContent='Starting Google Chrome on '+prefs.host.host+'…'
   try{
@@ -123,9 +160,10 @@ async function start(){
     $('hint').textContent=manual?manualHint:'Return to normal Google Chrome for a manual test.'
     $('retryLogin').hidden=manual
     $('phase').textContent='Sign in to ChatGPT'
-    show();attach()
+    if(connected)ready()
+    else{viewOpen=true;show();attach()}
   }catch(e){session=false;render();warn(e)}
-  finally{testing=false;$('cancel').disabled=false}
+  finally{testing=false;$('cancel').disabled=false;show();if(connected)$('prompt').focus()}
 }
 async function finish(){
   if(testing||!streamed)return
@@ -135,14 +173,14 @@ async function finish(){
   try{
     const r=await remote('test')
     if(!r.tested)throw Error('Sign-in could not be verified.')
-    manual=false;connected=true;saved=r.saved;show()
+    manual=false;saved=r.saved;ready()
     if(!saved)askSave()
     else say('Connected. The test received a response.',true)
   }catch(e){warn(e);$('retryLogin').hidden=false}
-  finally{testing=false;$('auto').disabled=false;$('done').disabled=false;$('cancel').disabled=false;$('phase').textContent='Sign in to ChatGPT';$('hint').textContent='If blocked, return to normal Google Chrome and check the reply yourself.'}
+  finally{testing=false;show();$('auto').disabled=false;$('done').disabled=false;$('cancel').disabled=false;$('phase').textContent='Sign in to ChatGPT';$('hint').textContent='If blocked, return to normal Google Chrome and check the reply yourself.'}
 }
 function askSave(){
-  $('result').textContent=manual?'Connected · Verified by you':'Connected · Test passed'
+  $('result').textContent=manual&&!desktopVerified?'Connected · Verified by you':'Connected · Test passed'
   $('account').value=localStorage.getItem('account')||''
   $('saveHint').textContent='Use once requires a fresh sign-in next time.'
   $('choice').showModal()
@@ -154,7 +192,7 @@ async function store(save){
     saved=r.saved
     if(save)localStorage.setItem('account',$('account').value.trim()||'My ChatGPT account')
     else localStorage.removeItem('account')
-    $('choice').close();$('panel').hidden=true;show()
+    $('choice').close();$('panel').hidden=true;show();$('prompt').focus()
     say(save?'Account saved. ChatGPT stays open on your server.':'Using this account until LLM Deck closes.',true)
   }catch(e){$('saveHint').textContent=e.message}
   finally{$('yes').disabled=$('no').disabled=false}
@@ -163,7 +201,8 @@ async function end(forget){
   if(forget&&!confirm('Close the private browser and remove the saved LLM Deck profile on your server?'))return
   await remote(forget?'forget':'end')
   if(forget)localStorage.removeItem('account')
-  detach();session=false;connected=false;saved=false
+  detach();session=false;connected=false;saved=false;webThread=null;viewOpen=false;desktopVerified=false
+  if(provider==='chatgpt')current=null
   $('panel').hidden=true;render();say()
 }
 function openHost(){
@@ -183,13 +222,31 @@ $('yes').onclick=()=>store(true);$('no').onclick=()=>store(false)
 $('auto').onclick=finish;$('cancel').onclick=()=>end(false)
 $('done').onclick=async()=>{
   if(testing||!streamed)return
-  if(!confirm('Are you signed in and did your test chat receive a reply? Only confirm if you checked it in Google Chrome.'))return
-  const state=await remote('status')
-  if(!state.active||state.mode!=='manual'){
-    $('retryLogin').hidden=false
-    return say('Select Normal Chrome first, then verify the reply manually.')
+  if(!$('retryLogin').hidden)return say('Choose Normal Chrome before checking the connection.')
+  testing=true;say()
+  for(const id of ['auto','done','cancel','confirmReply'])$(id).disabled=true
+  $('phase').textContent='Checking the ChatGPT reply…'
+  try{
+    const state=await remote('manual-test')
+    if(!state.desktopVerified)throw Error('Check your test reply in Chrome.')
+    desktopVerified=true;manual=true;saved=state.saved;ready()
+    if(!saved)askSave()
+    else say('Connected. ChatGPT replied OK.',true)
+  }catch(e){
+    $('confirmReply').hidden=false
+    $('hint').textContent='Check the page. If you received an answer while signed in, you can confirm it yourself.'
+    warn(e)
+  }finally{
+    testing=false;$('phase').textContent='Sign in to ChatGPT'
+    for(const id of ['auto','done','cancel','confirmReply'])$(id).disabled=false
+    show()
   }
-  manual=true;connected=true;saved=state.saved;show()
+}
+$('confirmReply').onclick=async()=>{
+  if(testing||!streamed||!confirm('Are you signed in and did you receive a test reply in Chrome?'))return
+  const state=await remote('status')
+  if(!state.active||state.mode!=='manual')return say('Choose Normal Chrome first.')
+  desktopVerified=false;manual=true;saved=state.saved;ready()
   if(!saved)askSave()
 }
 $('retryLogin').onclick=async()=>{
@@ -200,10 +257,19 @@ $('end').onclick=()=>end(saved)
 $('connect').onclick=async()=>{
   if(!connected)return start()
   if(!saved)return askSave()
-  if(manual){$('panel').hidden=true;rfb?.focus();return}
-  await remote('new');$('panel').hidden=true
+  return fresh()
 }
-$('fresh').onclick=()=>{if(!busy){current=null;$('prompt').value='';$('panel').hidden=true;render();say()}}
+async function fresh(){
+  if(busy||testing)return
+  if(provider==='chatgpt'&&connected){
+    testing=true;show();say('Opening a new chat…',true)
+    try{await remote(manual?'manual-new':'new');webThread=null;hideChrome()}
+    catch(e){$('panel').hidden=true;return warn(e)}
+    finally{testing=false;show()}
+  }
+  current=null;$('prompt').value='';$('panel').hidden=true;render();say();$('prompt').focus()
+}
+$('fresh').onclick=fresh
 $('select').onclick=()=>{$('panel').hidden=!$('panel').hidden}
 $('closePanel').onclick=()=>$('panel').hidden=true
 $('work').onclick=()=>{working=!working;$('work').setAttribute('aria-pressed',String(working));say(working?'Work drafts a complete Markdown document. Review before saving.':'',true)}
@@ -268,15 +334,13 @@ $('decode').onclick=async()=>{
   }finally{$('decode').disabled=false}
 }
 async function sendMessage(){
+  if(testing)return
   if(busy)return call('abort')
   if(provider==='chatgpt'&&!connected)return start()
   const text=$('prompt').value.trim(),model=$('model').value.trim()
   if(photo)return say('Read or remove the image first.')
   if(!text)return $('prompt').focus()
-  if(provider==='chatgpt'&&manual){
-    await navigator.clipboard.writeText(text)
-    return say('Draft copied to this PC. Chat directly in the Google Chrome window. Clipboard sync is off.',true)
-  }
+  if(provider==='chatgpt'&&text.length>59000)return say('Please shorten the message to 59,000 characters or fewer.')
   if(text.length>20000&&provider!=='chatgpt')return say('Please shorten this message to 20,000 characters or fewer.')
   if(provider!=='chatgpt'&&!model){$('panel').hidden=false;return say('Choose a model first.')}
   $('panel').hidden=true
@@ -284,8 +348,16 @@ async function sendMessage(){
   try{
     if(provider==='chatgpt'){
       $('send').disabled=true
-      await remote('send',(working?'Draft a complete Markdown document for this request.\n':'')+text)
-      say()
+      hideChrome();say()
+      webThread??={provider:'chatgpt',turns:[]}
+      current=webThread
+      const prior=current.turns
+      current.turns=[...prior,{role:'user',content:text}];render()
+      try{
+        const r=await remote(manual?'manual-send':'send',(working?'Draft a complete Markdown document for this request.\n':'')+text)
+        if(typeof r.reply!=='string'||!r.reply)throw Error('Open Chrome to check the answer before retrying.')
+        current.turns.push({role:'assistant',model:'ChatGPT',content:r.reply})
+      }catch(e){current.turns=prior;throw e}
     }else{
       const id=provider
       localStorage.setItem('model-'+id,model)

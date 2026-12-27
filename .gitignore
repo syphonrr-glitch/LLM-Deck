@@ -9,3 +9,5 @@ test-output/
 .DS_Store
 ui/icon.ico
 ui/icon.png
+__pycache__/
+*.pyc

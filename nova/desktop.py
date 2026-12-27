@@ -1,0 +1,287 @@
+"""Use the owner's private Linux display for explicit, signed-in ChatGPT actions only."""
+import ctypes as C
+import dbus
+import fcntl
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+import unicodedata
+from urllib.parse import urlsplit
+
+ROOT = Path(__file__).resolve().parent
+PROFILE = ROOT / 'google-chrome' / 'session-v1'
+os.environ.update(DISPLAY=':94', XAUTHORITY=str(PROFILE.parent / 'Xauthority'))
+CHECK = 'Open Chrome and check sign-in, verification and the ChatGPT message box.'
+class NotReady(Exception):
+    pass
+
+def require(ok, message=CHECK):
+    if not ok:
+        raise NotReady(message)
+
+def obj(p):
+    return bus.get_object(str(p[0]), str(p[1]), introspect=False)
+
+def iface(p, name='Accessible'):
+    return dbus.Interface(obj(p), 'org.a11y.atspi.' + name)
+
+def prop(p, key, name='Accessible'):
+    return dbus.Interface(obj(p), 'org.freedesktop.DBus.Properties').Get('org.a11y.atspi.' + name, key)
+
+def children(p):
+    return iface(p).GetChildren()
+
+def role(p):
+    return str(iface(p).GetRoleName())
+
+def name(p):
+    return str(prop(p, 'Name')).strip()
+
+def signed_app():
+    global bus
+    address = dbus.SessionBus().get_object('org.a11y.Bus','/org/a11y/bus').GetAddress(dbus_interface='org.a11y.Bus')
+    bus = dbus.bus.BusConnection(str(address))
+    root = ('org.a11y.atspi.Registry', '/org/a11y/atspi/accessible/root')
+    manager = bus.get_object('org.freedesktop.DBus','/org/freedesktop/DBus')
+    for app in children(root):
+        pid = manager.GetConnectionUnixProcessID(str(app[0]), dbus_interface='org.freedesktop.DBus')
+        proc = Path('/proc') / str(pid)
+        if (proc/'exe').resolve() != Path('/opt/google/chrome/chrome'):
+            continue
+        args = (proc/'cmdline').read_bytes().replace(b'\0', b' ').split()
+        if os.fsencode('--user-data-dir=' + str(PROFILE)) in args:
+            return app
+    raise NotReady(CHECK)
+
+def documents(p, level=0):
+    if level > 16:
+        return
+    if role(p).startswith('document'):
+        yield p
+        return
+    for c in children(p):
+        yield from documents(c, level+1)
+
+def location(doc):
+    meta = iface(doc, 'Document').GetAttributes()
+    url = urlsplit(str(meta.get('URI','')))
+    require(url.scheme == 'https' and url.netloc == 'chatgpt.com' and
+            (url.path == '/' or url.path.startswith(('/c/', '/g/'))) and
+            'just a moment' not in str(meta.get('Title','')).lower())
+    return url.path
+
+def document(app):
+    require(len(children(app)) == 1, 'Open Chrome and close any extra windows first.')
+    docs = list(documents(app))
+    require(len(docs) == 1)
+    location(docs[0])
+    return docs[0]
+
+def walk(p, skip=(), depth=0):
+    if depth > 70:
+        return
+    r = role(p)
+    if r in skip:
+        return
+    yield p, r
+    if r in ('button','link','toggle button','entry','static','image','heading','paragraph','article'):
+        return
+    for c in children(p):
+        yield from walk(c, skip, depth+1)
+
+def controls(doc):
+    result = {}
+    for p, r in walk(doc, ('list item','list','table','document frame')):
+        if r in ('dialog','alert dialog','password text','embedded'):
+            raise NotReady(CHECK)
+        if r == 'button':
+            label = name(p).lower()
+            if label in ('log in','sign up','sign in','sign up for free'):
+                raise NotReady(CHECK)
+            if label.startswith(('open profile', 'open account menu', 'profile menu')):
+                result['signed'] = True
+            if label == 'new chat':
+                result['new'] = p
+        if r == 'landmark' and iface(p).GetAttributes().get('tag') == 'main':
+            result['main'] = p
+        if r == 'form':
+            result['form'] = p
+    require(result.get('signed') and 'main' in result and 'form' in result)
+    return result
+
+def composer(form):
+    entries = [p for p,r in walk(form) if r == 'entry']
+    require(len(entries)==1)
+    entry = entries[0]
+    attrs = iface(entry).GetAttributes()
+    require(attrs.get('tag') == 'div' and 'ProseMirror' in attrs.get('class','').split()
+            and attrs.get('xml-roles') == 'textbox' and int(iface(entry).GetState()[0]) & (1<<7))
+    return entry
+
+def norm(s):
+    return ' '.join(unicodedata.normalize('NFC', str(s)).replace('\ufffc','').replace('\u200b','').split())
+
+def entry_text(p):
+    return norm(' '.join(str(iface(c,'Text').GetText(0,-1)) for c in children(p)) or
+                str(iface(p,'Text').GetText(0,-1)))
+
+def press(p):
+    a = iface(p, 'Action')
+    require(str(a.GetName(0)) in ('press','click','activate') and a.DoAction(0))
+
+def paste(entry, doc, text):
+    require(not entry_text(entry), 'Finish or clear the existing draft in Chrome first.')
+    require(iface(entry,'Component').GrabFocus())
+    time.sleep(.12)
+    # Confined to this private X display. Never request or read a client clipboard.
+    x = C.CDLL('libX11.so.6')
+    xt = C.CDLL('libXtst.so.6')
+    x.XOpenDisplay.restype = C.c_void_p
+    display = C.c_void_p(x.XOpenDisplay(None))
+    require(display)
+    clip = subprocess.Popen([str(ROOT/'tools/usr/bin/xclip'), '-selection','clipboard','-quiet','-in'],
+                            stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    try:
+        clip.stdin.write(text.encode('utf8'))
+        clip.stdin.close()
+        time.sleep(.18)
+        location(doc)
+        require(clip.poll() is None and int(iface(entry).GetState()[0]) & (1<<12) and not entry_text(entry))
+        ctrl = x.XKeysymToKeycode(display,0xffe3)
+        v = x.XKeysymToKeycode(display,ord('v'))
+        require(ctrl and v)
+        for key, down in [(ctrl,1),(v,1),(v,0),(ctrl,0)]:
+            xt.XTestFakeKeyEvent(display,key,down,C.c_ulong(0))
+        x.XFlush(display)
+        for _ in range(30):
+            time.sleep(.1)
+            if entry_text(entry) == norm(text):
+                return
+        raise NotReady('Could not verify the draft in Chrome. Check it there before sending.')
+    finally:
+        x.XCloseDisplay(display)
+        clip.terminate()
+        clip.wait(timeout=2)
+
+def markers(main):
+    turns = []
+    for p,r in walk(main, ('header','form','list','table','button','toggle button')):
+        if r == 'heading' and iface(p).GetAttributes().get('tag') == 'h4':
+            author = name(p).lower().rstrip(':')
+            if author in ('you said','chatgpt said'):
+                turns.append((author,p))
+    return turns
+
+def turn_text(marker, want_copy=False):
+    parent = prop(marker,'Parent')
+    siblings = children(parent)
+    items = siblings[siblings.index(marker)+1:]
+    content = []
+    complete = False
+    def extract(node, level=0):
+        if level>50:
+            return ''
+        r = role(node)
+        if r in ('button','toggle button','image','entry','form'):
+            return ''
+        if r == 'static':
+            return name_raw(node)
+        text = ''.join(extract(child,level+1) for child in children(node))
+        if r in ('paragraph','heading','list item','section','table row'):
+            return text.rstrip() + '\n'
+        return text
+    def name_raw(node):
+        return str(prop(node, 'Name'))
+    for node in items:
+        r = role(node)
+        if r == 'heading' and iface(node).GetAttributes().get('tag') == 'h4':
+            break
+        if r == 'button':
+            if name(node).lower() in ('copy','copy response','copy message'):
+                complete = True
+            break
+        content.append(extract(node))
+    if want_copy and not complete:
+        return ''
+    return ''.join(content).strip()
+
+def response(main, before, text):
+    turns = markers(main)
+    if len(turns) < before+2 or [x[0] for x in turns[-2:]] != ['you said','chatgpt said']:
+        return ''
+    if norm(turn_text(turns[-2][1])) != norm(text):
+        return ''
+    return turn_text(turns[-1][1], True)
+
+def wait_reply(app, previous, before, text):
+    deadline = time.monotonic()+100
+    while time.monotonic()<deadline:
+        time.sleep(.65)
+        try:
+            doc = document(app)
+            path = location(doc)
+            require(previous=='/' or previous==path)
+            main = next((p for p,r in walk(doc, ('list','table','form','header')) if r=='landmark'
+                         and iface(p).GetAttributes().get('tag')=='main'),None)
+            if main:
+                reply = response(main,before,text)
+                if reply:
+                    return {'reply':reply}
+        except dbus.DBusException:
+            continue
+    raise NotReady('Open Chrome to check the reply. Your message may already have been sent.')
+
+def run(q):
+    app = signed_app()
+    doc = document(app)
+    for _ in range(15):
+        if children(doc):
+            break
+        time.sleep(.1)
+    ui = controls(doc)
+    e = composer(ui['form'])
+    require(not entry_text(e), 'Finish or clear the existing draft in Chrome first.')
+    if q.get('op') == 'check':
+        return {'ready': True, 'new':location(doc)=='/'}
+    if q.get('op') == 'new':
+        require('new' in ui)
+        press(ui['new'])
+        for _ in range(20):
+            time.sleep(.2)
+            if location(document(app))=='/':
+                return {'ready':True}
+        raise NotReady(CHECK)
+    text = q.get('text','')
+    require(q.get('op')=='send' and isinstance(text,str) and 0<len(text.strip())<=60000 and '\0' not in text)
+    before = len(markers(ui['main']))
+    previous = location(doc)
+    require(not any(r=='button' and name(p).lower().startswith('stop') for p,r in walk(ui['form'])),
+            'Wait for the current answer in Chrome.')
+    paste(e, doc, text)
+    for _ in range(12):
+        for p,r in walk(ui['form']):
+            if r == 'button' and name(p).lower() in ('send prompt','send message','send'):
+                require(document(app)==doc and entry_text(e)==norm(text))
+                press(p)
+                try:
+                    return wait_reply(app, previous, before, text)
+                except Exception:
+                    return {'error':'Message submitted. Open Chrome to check the answer before retrying.', 'submitted':True}
+        time.sleep(.12)
+    raise NotReady('Open Chrome to check the draft and Send button.')
+
+if __name__ == '__main__':
+    try:
+        with open(PROFILE.parent/'desktop.lock','a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX|fcntl.LOCK_NB)
+            result = run(json.load(sys.stdin))
+    except BlockingIOError:
+        result = {'error':'Wait for the current Chrome message.'}
+    except NotReady as e:
+        result = {'error':str(e)}
+    except Exception:
+        result = {'error':CHECK}
+    print(json.dumps(result))

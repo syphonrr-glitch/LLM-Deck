@@ -1,5 +1,5 @@
 'use strict'
-const {app, BrowserWindow, ipcMain, dialog, safeStorage, shell}=require('electron')
+const {app, BrowserWindow, ipcMain, dialog, safeStorage, shell, clipboard}=require('electron')
 const fs=require('node:fs'), path=require('node:path'), http=require('node:http'), crypto=require('node:crypto')
 const {spawn}=require('node:child_process')
 const {api,checkHost,endpoints}=require('./core.cjs')
@@ -34,7 +34,7 @@ function rpc(q){
   return new Promise((resolve,reject)=>{
     const p=ssh('rpc')
     let out='',err=''
-    const abort=setTimeout(()=>p.kill(),90000)
+    const abort=setTimeout(()=>p.kill(),155000)
     p.on('error',()=>reject(Error('Could not start Windows OpenSSH.')))
     p.stdout.on('data',d=>out+=d)
     p.stderr.on('data',d=>err+=d)
@@ -102,6 +102,10 @@ async function command(action,d={}){
     case 'router':return connectRouter()
     case 'key':setKey(d.id,d.value);return Object.keys(vault())
     case 'history':write('conversations.json',d);return true
+    case 'copy':
+      if(typeof d.text!=='string'||!d.text||d.text.length>1e6)throw Error('Select a shorter passage to copy.')
+      clipboard.writeText(d.text)
+      return true
     case 'view':if(session)openView();return session
     case 'hide':closeView();return true
     case 'saveNotice':{
@@ -114,7 +118,7 @@ async function command(action,d={}){
       return true
     }
     case 'remote':{
-      if(!['start','status','test','save','once','send','end','new','forget','login','manual','manual-save','manual-once'].includes(d.op))throw Error('Unknown browser operation.')
+      if(!['start','status','test','save','once','send','end','new','forget','login','manual','manual-save','manual-once','manual-test','manual-send','manual-new'].includes(d.op))throw Error('Unknown browser operation.')
       const r=await rpc({op:d.op,text:d.text})
       if(d.op==='start')watch()
       if(['forget','end'].includes(d.op))detach()
