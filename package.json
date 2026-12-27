@@ -1,0 +1,53 @@
+{
+  "name": "llm-deck",
+  "version": "0.1.0",
+  "description": "Windows desktop chat with a private browser on your own Linux host",
+  "author": "LLM Deck contributors",
+  "main": "main.cjs",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "check": "node --test test/*.test.cjs",
+    "dist": "electron-builder --win portable nsis --x64 --publish never",
+    "predist": "node icon.cjs",
+    "prestart": "node icon.cjs"
+  },
+  "dependencies": {
+    "@novnc/novnc": "1.7.0"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "png-to-ico": "3.0.2",
+    "pngjs": "7.0.0"
+  },
+  "build": {
+    "appId": "app.llmdeck.desktop",
+    "productName": "LLM Deck",
+    "asar": true,
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "core.cjs",
+      "ui/**/*",
+      "nova/**/*",
+      "!nova/node_modules/**/*",
+      "package.json"
+    ],
+    "win": {
+      "icon": "ui/icon.ico",
+      "signExecutable": false
+    },
+    "portable": {
+      "artifactName": "LLM-Deck.exe"
+    },
+    "nsis": {
+      "artifactName": "LLM-Deck-Setup.exe",
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "directories": {
+      "output": "dist"
+    }
+  }
+}

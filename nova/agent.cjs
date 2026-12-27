@@ -1,0 +1,240 @@
+'use strict';
+// Runs under the owner's Linux account. Only a private Unix socket is used.
+const fs=require('node:fs'), path=require('node:path'), net=require('node:net')
+const {spawn,execFileSync}=require('node:child_process')
+// Playwright calls its CDP driver "chromium" for all Chrome channels.
+const {chromium:chromeDriver}=require('playwright-core')
+const {classify}=require('./notices.cjs')
+const chromeBin='/usr/bin/google-chrome-stable'
+process.umask(0o077)
+const run=process.env.XDG_RUNTIME_DIR||'/run/user/'+process.getuid()
+const sock=path.join(run,'llm-deck-control.sock'), vnc=path.join(run,'llm-deck-rfb.sock')
+const home=path.join(process.env.HOME,'.local/share/llm-deck/google-chrome')
+const profile=path.join(home,'session-v1'), saved=path.join(home,'saved-v1')
+const auth=path.join(home,'Xauthority'), display=':94'
+const wait=ms=>new Promise(r=>setTimeout(r,ms))
+const active=()=>fs.existsSync(saved)
+const hostStatus=()=>({active:false,saved:active(),tested:false})
+const clean=()=>{if(!active() && profile===path.join(home,'session-v1') && !fs.lstatSync(profile,{throwIfNoEntry:false})?.isSymbolicLink())fs.rmSync(profile,{force:true,recursive:true})}
+async function serve(){
+  fs.accessSync(chromeBin,fs.constants.X_OK)
+  fs.mkdirSync(home,{recursive:true,mode:0o700})
+  if(fs.existsSync('/tmp/.X11-unix/X94'))throw Error('Private display is already in use.')
+  clean()
+  for(const file of [vnc,sock])fs.rmSync(file,{force:true})
+  fs.writeFileSync(auth,'',{mode:0o600})
+  execFileSync('xauth',['-f',auth,'add',display,'.',execFileSync('mcookie',{encoding:'utf8'}).trim()])
+  const xv=spawn(path.join(__dirname,'tools/usr/bin/Xtigervnc'),[display,'-geometry','1120x800','-depth','24','-auth',auth,'-nolisten','tcp','-rfbport','-1','-rfbunixpath',vnc,'-rfbunixmode','384','-SecurityTypes','None','-AcceptCutText=0','-SendCutText=0','-SendPrimary=0','-SetPrimary=0','-localhost'],{stdio:'ignore',env:{...process.env,LD_LIBRARY_PATH:path.join(__dirname,'tools/usr/lib/x86_64-linux-gnu')}})
+  let ctx,closing=false,tested=false,busy=false,last=Date.now(),page,manual,switching=false
+  async function closeManual(){
+    const old=manual
+    manual=null
+    if(!old||old.exitCode!==null||old.signalCode)return
+    const exited=new Promise(r=>old.once('exit',r))
+    old.kill('SIGTERM')
+    await Promise.race([exited,wait(5500)])
+    if(old.exitCode===null&&!old.signalCode)throw Error('Google Chrome is still closing. Try again shortly.')
+  }
+  async function stop(){
+    if(closing)return
+    closing=true
+    await closeManual().catch(()=>{})
+    await ctx?.close().catch(()=>{})
+    xv.kill()
+    fs.rmSync(sock,{force:true});fs.rmSync(vnc,{force:true})
+    clean()
+    process.exit()
+  }
+  process.on('SIGTERM',stop);process.on('SIGINT',stop)
+  xv.on('exit',stop)
+  for(let i=0;i<70&&!fs.existsSync(vnc);i++)await wait(100)
+  if(!fs.existsSync(vnc))throw Error('Private display did not start.')
+  const env={...process.env,DISPLAY:display,XAUTHORITY:auth}
+  const args=['--kiosk','--window-size=1120,800','--window-position=0,0','--disable-dev-shm-usage','--no-first-run','--no-default-browser-check']
+  const login='https://chatgpt.com/auth/login',chat='https://chatgpt.com/'
+  function launchManual(url=login){
+    // Google Chrome owns all authentication. No debugger, scripted form or cookie export.
+    const child=manual=spawn(chromeBin,['--user-data-dir='+profile,'--app='+url,...args],{env,stdio:'ignore'})
+    child.on('exit',()=>{if(manual===child&&!switching)stop()})
+  }
+  async function beginTest(){
+    if(ctx&&page&&!page.isClosed())return
+    switching=true
+    try{
+      await closeManual()
+      await wait(450)
+      const next=await chromeDriver.launchPersistentContext(profile,{
+        executablePath:chromeBin,chromiumSandbox:true,headless:false,viewport:null,env,
+        args:['--app='+chat,...args],acceptDownloads:false,timeout:24000
+      })
+      ctx=next
+      ctx.on('close',()=>{if(!switching&&ctx===next)stop()})
+      page=ctx.pages()[0]
+      if(!page)throw Error('No Google Chrome window.')
+      await page.waitForLoadState('domcontentloaded',{timeout:12000}).catch(()=>{})
+      for(let n=0;n<38;n++){
+        if(await signedIn()&&await visible(page.locator('#prompt-textarea')))break
+        if(await visible(page.locator('[data-testid="login-button"],input[type=email]')))break
+        await wait(350)
+      }
+    }catch{
+      if(!ctx)launchManual(chat)
+      throw Error('Could not start the Google Chrome connection test. Check the page and try again.')
+    }finally{switching=false}
+  }
+  async function manualLogin(){
+    switching=true;tested=false
+    try{
+      if(ctx)await ctx.close()
+      ctx=null;page=null
+      await closeManual()
+      await wait(350)
+      launchManual()
+    }finally{switching=false}
+  }
+  launchManual(active()?chat:login)
+  const visible=async loc=>loc.first().isVisible().catch(()=>false)
+  async function signedIn(){
+    if(!page||page.isClosed()||new URL(page.url()).origin!=='https://chatgpt.com')return false
+    if(await visible(page.locator('[data-testid="login-button"],[data-testid="signup-button"],input[type=email]')))return false
+    return await visible(page.locator('[data-testid="profile-button"],[data-testid="accounts-profile-button"],button[aria-label*="profile menu" i],[data-testid="user-menu-button"],[data-testid="accounts-profile-button-small"]'))
+  }
+  const status=()=>({active:true,saved:active(),tested,browser:'Google Chrome',mode:manual?'manual':'chat'})
+  let warning=null,box=null,lastContinuation=0,polling=false,until=0
+  setInterval(async()=>{
+    if(!tested||busy||polling||!page||closing||Date.now()-last>70000)return
+    polling=true
+    try{
+      if(!await signedIn())return
+      const alerts=page.locator('[role="alert"],[role="alertdialog"],[data-testid="toast"],[data-sonner-toast],[role="dialog"]')
+      for(const candidate of (await alerts.all()).slice(0,6)){
+        const msg=await candidate.evaluate(el=>{
+          if(!el.getClientRects().length||el.closest('[data-message-author-role]')||el.querySelector('input,textarea,[contenteditable=true],[data-message-author-role]'))return ''
+          return el.innerText.slice(0,650)
+        }).catch(()=>'')
+        const found=classify(msg)
+        if(!found)continue
+        warning=found;until=Date.now()+90000
+        if(found.kind==='context'&&Date.now()>lastContinuation+90000){
+          const next=candidate.getByRole('button',{name:/^(start (a )?|go to (a )?)?new chat$/i}).first()
+          if(await visible(next)){
+            lastContinuation=Date.now()
+            await next.click({timeout:1500})
+            warning=null
+          }
+        }else if(found.kind==='upload'){
+          const size=await candidate.boundingBox()
+          if(size&&size.height<310&&size.width<850)box=await candidate.screenshot({type:'png',timeout:1800})
+        }
+        break
+      }
+      if(Date.now()>until){warning=null;box=null}
+    }catch{}finally{polling=false}
+  },2500)
+  async function handle(q){
+    last=Date.now()
+    if(q.op==='status'||q.op==='start'||q.op==='pulse')return {...status(),warning,canSave:!!box}
+    if(q.op==='notice'&&tested&&box)return {png:box.toString('base64')}
+    if(q.op==='forget'||q.op==='end'){
+      if(q.op==='forget')fs.rmSync(saved,{force:true})
+      if(!active())setTimeout(stop,80)
+      return {saved:active(),active:active()}
+    }
+    if(busy)throw Error('Wait for the current request.')
+    busy=true
+    try{
+      if(q.op==='save'||q.op==='once'){
+        if(!tested||!await signedIn())throw Error('Confirm your sign-in with Done first.')
+        if(q.op==='save')fs.writeFileSync(saved,'saved',{mode:0o600})
+        return status()
+      }
+      if(q.op==='login'){
+        await manualLogin()
+        return status()
+      }
+      if(q.op==='new'){
+        if(!tested)throw Error('Check the connection first.')
+        await page.goto('https://chatgpt.com/',{waitUntil:'domcontentloaded',timeout:20000})
+        return status()
+      }
+      if(!['test','send'].includes(q.op))throw Error('Unsupported operation')
+      if(q.op==='test')await beginTest()
+      if(!await signedIn()){
+        tested=false
+        if(q.op==='test'&&await visible(page.locator('[data-testid="login-button"],input[type=email]')))await manualLogin()
+        throw Error('Sign-in is not confirmed. Finish signing in on ChatGPT, then press Done. If signed in, expand the ChatGPT sidebar and retry.')
+      }
+      if(q.op==='send'&&!tested)throw Error('Check the connection first.')
+      // Never read conversations or authentication fields. Test only UI state.
+      const box=page.locator('#prompt-textarea[contenteditable=true],textarea#prompt-textarea').first()
+      if(!await visible(box)||!await box.isEditable())throw Error('Open a ChatGPT chat with a ready message box.')
+      if(await visible(page.locator('[data-testid="stop-button"]')))throw Error('Wait for the current answer.')
+      if(!await box.evaluate(el=>!(el.value||el.textContent||'').trim()))throw Error('Finish or clear the existing ChatGPT draft first.')
+      if(q.op==='test'&&await visible(page.locator('[data-message-author-role="user"]')))throw Error('Open a blank new chat for the connection test.')
+      const prompt=q.op==='test'?'Reply with OK.':q.text
+      if(typeof prompt!=='string'||!prompt.trim()||prompt.length>60000)throw Error('Enter a shorter message.')
+      await box.fill(prompt,{timeout:3500})
+      const btn=page.locator('button[data-testid="send-button"],button#composer-submit-button').first()
+      try{await btn.click({timeout:4500})}catch{throw Error('ChatGPT could not send. Check the message box and connection.')}
+      if(q.op==='send')return status()
+      const assistant=page.locator('[data-message-author-role="assistant"]').last()
+      try{
+        await assistant.waitFor({state:'visible',timeout:35000})
+        await page.locator('[data-testid="stop-button"]').first().waitFor({state:'hidden',timeout:30000})
+        await wait(600)
+        if(!await visible(assistant)||await visible(page.locator('[data-testid="conversation-turn-error"],[data-testid="error-message"]'))||!await signedIn())throw Error()
+        tested=true
+      }catch{throw Error('No completed response confirmed. Check the ChatGPT window. A limit, sign-in check or site change may have blocked this test.')}
+      // The user sees the reply and confirms that it is a real answer before saving.
+      return status()
+    }finally{busy=false}
+  }
+  const server=net.createServer(c=>{
+    let data=''
+    c.setEncoding('utf8');c.on('error',()=>{})
+    c.on('data',async d=>{
+      data+=d
+      if(data.length>260000)return c.destroy()
+      if(!data.includes('\n'))return
+      c.removeAllListeners('data')
+      try{c.end(JSON.stringify(await handle(JSON.parse(data))))}
+      catch(e){c.end(JSON.stringify({error:e.message.length<230?e.message:'The browser request failed. Check the visible page.'}))}
+    })
+  })
+  server.listen(sock,()=>fs.chmodSync(sock,0o600))
+  setInterval(()=>{if(!active()&&!busy&&Date.now()-last>95000)stop()},10000)
+}
+function request(body){
+  return new Promise((resolve,reject)=>{
+    const c=net.createConnection(sock),buf=[]
+    c.setTimeout(78000,()=>c.destroy(Error('Timeout')))
+    c.on('connect',()=>c.write(JSON.stringify(body)+'\n'))
+    c.on('data',d=>buf.push(d));c.on('error',reject);c.on('end',()=>{try{resolve(JSON.parse(Buffer.concat(buf)))}catch{reject(Error('No server reply'))}})
+  })
+}
+async function main(){
+  const op=process.argv[2]
+  if(op==='serve')return serve()
+  if(op==='view'){
+    const c=net.connect(vnc)
+    c.on('error',()=>process.exit(1));c.on('close',()=>process.exit())
+    process.stdin.pipe(c).pipe(process.stdout)
+    return
+  }
+  const q=op==='rpc'?JSON.parse(fs.readFileSync(0,'utf8')):{op}
+  let out
+  try{out=await request(q)}catch(e){
+    if(!['ENOENT','ECONNREFUSED'].includes(e.code))throw e
+    if(q.op==='start'){
+      const name='llm-deck-browser'
+      try{execFileSync('systemd-run',['--user','--collect','--unit='+name,'--property=MemoryMax=1152M','--property=CPUQuota=95%','--property=UMask=0077','--property=TimeoutStopSec=15',process.execPath,__filename,'serve'],{stdio:'ignore'})}catch{}
+      for(let i=0;i<130;i++){await wait(200);try{out=await request(q);break}catch{}}
+      if(!out)throw Error('Browser startup failed. Check the user service on your Linux host.')
+    }else if(['status','end','forget'].includes(q.op)){
+      if(q.op==='forget'){fs.rmSync(saved,{force:true});clean()}
+      out=hostStatus()
+    }else throw Error('The browser session has ended. Connect again.')
+  }
+  process.stdout.write(JSON.stringify(out)+'\n')
+}
+main().catch(e=>{console.error(e.message.length>220?'Private Google Chrome could not start.':e.message);process.exitCode=1;setTimeout(()=>process.exit(1),40)})

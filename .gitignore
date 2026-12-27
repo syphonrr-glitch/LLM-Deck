@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.npm/
+*.log
+*.local.*
+.env*
+*.pem
+test-output/
+.DS_Store
+ui/icon.ico
+ui/icon.png
