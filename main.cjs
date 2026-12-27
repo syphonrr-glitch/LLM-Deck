@@ -2,7 +2,7 @@
 const {app, BrowserWindow, ipcMain, dialog, safeStorage, shell, clipboard}=require('electron')
 const fs=require('node:fs'), path=require('node:path'), http=require('node:http'), crypto=require('node:crypto')
 const {spawn}=require('node:child_process')
-const {api,checkHost,endpoints}=require('./core.cjs')
+const {api,checkHost,endpoints,checkChatTarget}=require('./core.cjs')
 const dir=(!app.isPackaged&&process.env.LLM_DECK_TEST_HOME)||path.join(app.getPath('appData'),'LLM Deck')
 fs.mkdirSync(dir,{recursive:true})
 app.setPath('userData',dir)
@@ -36,6 +36,7 @@ function rpc(q){
     let out='',err=''
     const abort=setTimeout(()=>p.kill(),190000)
     p.on('error',()=>reject(Error('Could not start Windows OpenSSH.')))
+    p.stdout.setEncoding('utf8')
     p.stdout.on('data',d=>out+=d)
     p.stderr.on('data',d=>err+=d)
     p.on('close',()=>{
@@ -101,7 +102,7 @@ async function command(action,d={}){
     case 'keyFile':return (await dialog.showOpenDialog(win,{title:'Choose your SSH identity file',properties:['openFile']})).filePaths[0]||''
     case 'router':return connectRouter()
     case 'key':setKey(d.id,d.value);return Object.keys(vault())
-    case 'history':write('conversations.json',d);return true
+    case 'history':write('conversations.json',d.filter(t=>t.provider!=='chatgpt'));return true
     case 'copy':
       if(typeof d.text!=='string'||!d.text||d.text.length>1e6)throw Error('Select a shorter passage to copy.')
       clipboard.writeText(d.text)
@@ -118,9 +119,10 @@ async function command(action,d={}){
       return true
     }
     case 'remote':{
-      if(!['start','status','test','save','once','send','end','new','forget','login','manual','manual-save','manual-once','manual-test','manual-send','manual-new'].includes(d.op))throw Error('Unknown browser operation.')
+      if(!['start','status','test','save','once','send','end','new','forget','login','manual','manual-save','manual-once','manual-test','manual-send','manual-new','chats','open-chat'].includes(d.op))throw Error('Unknown browser operation.')
       if(d.image&&(!['manual-send','send'].includes(d.op)||typeof d.image!=='string'||d.image.length>16000000||!d.image.startsWith('data:image/png;base64,iVBORw0KGgo')))throw Error('Choose a PNG, JPEG or WebP image under 11 MB.')
-      const r=await rpc({op:d.op,text:d.text,image:d.image})
+      checkChatTarget(d.op,d.path,d.offset)
+      const r=await rpc({op:d.op,text:d.text,image:d.image,path:d.path,more:d.more===true,offset:d.offset||0})
       if(d.op==='start')watch()
       if(['forget','end'].includes(d.op))detach()
       return r

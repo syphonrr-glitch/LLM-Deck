@@ -4,7 +4,7 @@ const $=id=>document.getElementById(id),{call}=window.deck
 const names={chatgpt:'ChatGPT',groq:'Groq',router:'OpenRouter',ollama:'Ollama',studio:'LM Studio'}
 const local=id=>id==='ollama'||id==='studio'
 let prefs=await call('init'),threads=prefs.history,current,provider='chatgpt',working=false,busy=false,photo='',connected=false,testing=false,session=false,saved=false,rfb,channel,streamed=false
-const remote=(op,text,image)=>call('remote',{op,text,image})
+const remote=(op,text,image,path)=>call('remote',{op,text,image,path})
 const button=(text,click)=>{let b=document.createElement('button');b.textContent=text;b.onclick=click;return b}
 function say(s='',ok=false){$('notice').textContent=s;$('notice').hidden=!s;$('notice').className=ok?'ok':''}
 const warn=e=>say(e.message||String(e))
@@ -46,27 +46,121 @@ $('expand').onclick=()=>fold(false)
 $('collapse').onclick=()=>fold(true)
 $('quickNew').onclick=()=>$('fresh').click()
 $('search').oninput=()=>historyList()
+let webChats=[],historyLoading=null,historyEpoch=0,historyEnd=false,historyProblem='',opening='',blankReady=false
+function resetHistory(){
+  historyEpoch++;historyLoading=null;webChats=[];historyEnd=false;historyProblem='';opening='';blankReady=false
+  if(current?.provider==='chatgpt')current=null
+  webThread=null
+}
 function historyList(){
   const query=$('search').value.trim().toLowerCase()
-  const list=[...(webThread?.turns?.length?[webThread]:[]),...threads].filter(t=>(t.title||'').toLowerCase().includes(query))
-  $('list').replaceChildren(...list.map(t=>{
-    const b=button('',()=>{
-      if(busy||testing)return
-      if(photo)return say('Remove the image or send it before opening a different chat.')
-      current=t;select(t.provider);$('panel').hidden=true;render()
-    })
-    const title=document.createElement('span')
-    title.textContent=t.title||'Current chat'
-    b.title=title.textContent
-    b.append(icon('chat'),title)
-    if(t===webThread){const mark=document.createElement('i');mark.title='Active browser chat';b.append(mark)}
-    b.className=t===current&&provider===t.provider?'on':''
-    return b
-  }))
-  if(!list.length){
+  const matches=t=>(t.title||'').toLowerCase().includes(query)
+  const entries=[]
+  const web=[...webChats]
+  if(webThread?.turns?.length&&!web.some(t=>t.path===webThread.path))web.unshift(webThread)
+  const add=(heading,items,isWeb)=>{
+    const visible=items.filter(matches)
+    if(!visible.length)return
+    const label=document.createElement('h4');label.textContent=heading;entries.push(label)
+    for(const t of visible){
+      const selected=isWeb?current?.provider==='chatgpt'&&current.path===t.path:t===current
+      const loading=isWeb&&opening===t.path
+      const b=button('',()=>{
+        if(busy||testing||preparing)return
+        if(isWeb)return openChat(t)
+        if(photo||$('prompt').value.trim())return say('Finish or clear the draft before opening another chat.')
+        current=t;select(t.provider);$('panel').hidden=true
+      })
+      const title=document.createElement('span')
+      title.textContent=t.title||'Untitled chat'
+      b.title=title.textContent
+      b.append(icon(loading?'sync':t.pinned?'pin':'chat'),title)
+      b.className=loading?'opening':selected?'on':''
+      if(selected)b.setAttribute('aria-current','true')
+      if(isWeb)b.dataset.remote='true'
+      entries.push(b)
+    }
+  }
+  $('sync').hidden=!connected
+  $('sync').disabled=!!historyLoading||testing||busy
+  $('sync').classList.toggle('loading',!!historyLoading)
+  const status=opening?'Opening conversation…':historyLoading?(webChats.length?'Updating chats…':'Loading your chats…'):historyProblem
+  $('syncStatus').textContent=status
+  $('syncStatus').hidden=!connected||!status
+  if(connected){
+    add('Pinned',web.filter(t=>t.pinned),true)
+    add('Recent',web.filter(t=>!t.pinned),true)
+  }
+  const empty=!entries.length&&!threads.some(matches)
+  if(empty&&!historyLoading){
     const note=document.createElement('p')
-    note.textContent=query?'No matching chats':'Your conversations will appear here.'
-    $('list').append(note)
+    note.textContent=query?'No matching chats':connected?'No recent chats found.':'Your conversations will appear here.'
+    entries.push(note)
+  }
+  if(connected&&!historyEnd&&webChats.length){
+    const more=button('Load older chats',()=>syncHistory(true))
+    more.prepend(icon('down'));more.className='more';more.id='older'
+    more.disabled=!!historyLoading||busy||testing
+    entries.push(more)
+  }
+  add('On this PC',threads,false)
+  const scroll=$('list').scrollTop
+  $('list').replaceChildren(...entries)
+  $('list').scrollTop=scroll
+}
+function syncHistory(more=false){
+  if(!connected||historyLoading||busy||opening)return historyLoading
+  const epoch=historyEpoch
+  historyProblem=''
+  historyLoading=call('remote',{op:'chats',more}).then(data=>{
+    if(epoch!==historyEpoch)return
+    if(!Array.isArray(data.chats))throw Error('Update the LLM Deck helper on your server to load chats.')
+    const combined=new Map()
+    for(const chat of [...data.chats,...(more?webChats:[])]){
+      if(typeof chat.path!=='string'||typeof chat.title!=='string'||combined.has(chat.path))continue
+      combined.set(chat.path,{...chat,provider:'chatgpt'})
+    }
+    webChats=[...combined.values()]
+    historyEnd=!!data.end
+    const active=webChats.find(t=>t.path===webThread?.path)
+    if(active){
+      webThread.title=active.title;webThread.pinned=active.pinned
+      if(current===webThread&&!viewOpen)$('pageTitle').textContent=active.title
+    }
+  }).catch(e=>{
+    if(epoch===historyEpoch)historyProblem=e.message.includes('Update the')?e.message:'Couldn’t load chats. Use refresh to retry.'
+  }).finally(()=>{
+    if(epoch===historyEpoch){historyLoading=null;historyList()}
+  })
+  historyList()
+  return historyLoading
+}
+$('sync').onclick=()=>syncHistory()
+async function openChat(t,earlier=false){
+  if(!connected||busy||testing||preparing)return
+  if(!t.path||t.path==='/')return say('Refresh chat history to find this conversation.')
+  if(!earlier&&(photo||$('prompt').value.trim())&&t.path!==current?.path)return say('Finish or clear the draft before switching conversations.')
+  const epoch=historyEpoch
+  testing=true;opening=t.path;$('panel').hidden=true;hideChrome();show();say()
+  try{
+    await historyLoading
+    if(epoch!==historyEpoch)return
+    const offset=earlier?t.turns.length:0
+    const result=await call('remote',{op:'open-chat',path:t.path,offset})
+    if(epoch!==historyEpoch)return
+    if(result.path!==t.path||!Array.isArray(result.turns)||!result.turns.length)throw Error('Couldn’t verify this conversation. Refresh your chats and try again.')
+    if(earlier&&result.total!==t.total)throw Error('This conversation changed. Select the title again to refresh it.')
+    const root=$('messages'),distance=root.scrollHeight-root.scrollTop
+    const turns=result.turns.map(m=>({role:m.role,content:m.content,model:'ChatGPT'}))
+    webThread={provider:'chatgpt',path:t.path,title:result.title||t.title,pinned:t.pinned,earlier:result.earlier,total:result.total,turns:earlier?[...turns,...t.turns]:turns}
+    current=webThread;provider='chatgpt'
+    $('key').value='';$('model').value='';$('models').replaceChildren()
+    render()
+    if(earlier)root.scrollTop=root.scrollHeight-distance
+  }catch(e){warn(e)}
+  finally{
+    testing=false;opening='';show()
+    if(!earlier)$('prompt').focus()
   }
 }
 function grow(){
@@ -151,6 +245,10 @@ function render(){
     root.append(empty)
     return
   }
+  if(current.provider==='chatgpt'&&current.earlier){
+    const prev=button('Load earlier messages',()=>openChat(current,true))
+    prev.id='earlier';prev.disabled=busy;root.append(prev)
+  }
   for(const m of current.turns){
     const item=document.createElement('div');item.className='message '+(m.role==='user'?'question':'answer')
     if(m.role==='assistant'){const head=document.createElement('b');head.append(icon('layers'),m.model||'LLM Deck');item.append(head)}
@@ -199,13 +297,13 @@ function hideChrome(){
 }
 function ready(){
   connected=true
-  hideChrome();current=webThread;render()
+  hideChrome();current=webThread;render();syncHistory()
   $('prompt').focus()
 }
 $('toggleChrome').onclick=()=>{
   if(!connected||busy||testing)return
   $('panel').hidden=true
-  if(viewOpen){hideChrome();render();$('prompt').focus()}
+  if(viewOpen){hideChrome();blankReady=false;render();syncHistory();$('prompt').focus()}
   else{viewOpen=true;show();attach()}
 }
 $('copyDraft').onclick=()=>copy($('prompt').value)
@@ -225,7 +323,7 @@ function attach(){
   client.addEventListener('connect',()=>{if(rfb===client){streamed=true;$('loading').hidden=true;$('done').disabled=false;client.focus()}})
   client.addEventListener('disconnect',()=>{
     if(rfb!==client)return
-    streamed=false;viewOpen=false;connected=false;session=false;render()
+    streamed=false;viewOpen=false;connected=false;session=false;resetHistory();render()
     say('The private window closed. Use Connect ChatGPT to reopen it.')
   })
   call('view').catch(warn)
@@ -286,7 +384,7 @@ async function end(forget){
   if(forget&&!confirm('Close the private browser and remove the saved LLM Deck profile on your server?'))return
   await remote(forget?'forget':'end')
   if(forget)localStorage.removeItem('account')
-  detach();session=false;connected=false;saved=false;webThread=null;viewOpen=false;desktopVerified=false
+  detach();session=false;connected=false;saved=false;resetHistory();viewOpen=false;desktopVerified=false
   if(provider==='chatgpt')current=null
   $('panel').hidden=true;render();say()
 }
@@ -350,11 +448,12 @@ async function fresh(){
   $('search').value=''
   if(provider==='chatgpt'&&connected){
     testing=true;show();say('Opening a new chat…',true)
-    try{await remote(manual?'manual-new':'new');webThread=null;hideChrome()}
+    try{await historyLoading;await remote(manual?'manual-new':'new');blankReady=true;webThread=null;hideChrome()}
     catch(e){$('panel').hidden=true;return warn(e)}
     finally{testing=false;show()}
   }
   current=null;clearImage();$('prompt').value='';$('panel').hidden=true;render();say();$('prompt').focus()
+  if(connected&&provider==='chatgpt')syncHistory()
 }
 $('fresh').onclick=fresh
 $('select').onclick=()=>{$('panel').hidden=!$('panel').hidden;$('select').setAttribute('aria-expanded',String(!$('panel').hidden))}
@@ -452,14 +551,19 @@ async function sendMessage(){
     if(provider==='chatgpt'){
       $('send').disabled=true
       hideChrome();say()
-      webThread??={provider:'chatgpt',turns:[],title:text.slice(0,64)||'Image'}
+      await historyLoading
+      if(!webThread&&!blankReady){await remote(manual?'manual-new':'new');blankReady=true}
+      webThread??={provider:'chatgpt',path:'/',turns:[],title:text.slice(0,64)||'Image'}
       current=webThread
       const prior=current.turns
       current.turns=[...prior,{role:'user',content:text,image:photo}];render()
       try{
-        const r=await remote(manual?'manual-send':'send',(working?'Draft a complete Markdown document for this request.\n':'')+text,photo||undefined)
+        const r=await remote(manual?'manual-send':'send',(working?'Draft a complete Markdown document for this request.\n':'')+text,photo||undefined,current.path)
         if(typeof r.reply!=='string'||!r.reply)throw Error('Open Chrome to check the answer before retrying.')
+        if(r.path&&r.path!=='/')current.path=r.path
         current.turns.push({role:'assistant',model:'ChatGPT',content:r.reply})
+        current.total=(current.total||0)+2
+        blankReady=false
         clearImage()
       }catch(e){current.turns=prior;if(!prior.length)webThread=current=null;throw e}
     }else{
@@ -474,7 +578,7 @@ async function sendMessage(){
     }
     $('prompt').value=''
   }catch(e){warn(e)}
-  finally{busy=false;$('prompt').disabled=false;$('send').disabled=false;render();$('prompt').focus()}
+  finally{busy=false;$('prompt').disabled=false;$('send').disabled=false;render();$('prompt').focus();if(connected&&provider==='chatgpt')syncHistory()}
 }
 $('send').onclick=sendMessage
 $('prompt').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();sendMessage()}}

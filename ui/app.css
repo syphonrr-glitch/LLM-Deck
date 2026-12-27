@@ -75,4 +75,21 @@ dialog::backdrop{background:#07090c98;backdrop-filter:blur(6px)}dialog h2{font-s
 @media(max-width:1060px){main{grid-template-columns:215px minmax(0,1fr)}aside{padding-inline:12px}#workspace{padding-inline:21px}.buttons{gap:2px}.buttons button{padding-inline:8px}.divide{margin:0 1px}#starters{gap:7px}#starters button{padding:8px 13px}#panel button{padding-inline:10px}}
 @media(max-height:740px){header,.brand{min-height:56px;height:56px}.welcome #messages{margin-bottom:20px}.illustration{height:100px}.welcome textarea{min-height:52px}#tip{padding:10px 0}#starters{margin-top:14px}}
 @media(max-height:720px){.welcome #workspace:has(#attachment:not([hidden])) .illustration,.welcome #workspace:has(#notice:not([hidden])) .illustration{display:none}.welcome #workspace:has(#attachment:not([hidden])) #starters{visibility:hidden;height:0}.welcome #workspace:has(#panel:not([hidden])) #messages{visibility:hidden}.welcome #workspace:has(#panel:not([hidden])) #compose{margin-top:68px}}
+#historyBar{display:flex;align-items:center;height:38px;margin:14px 2px 4px 12px;flex:none}
+#historyBar h4{margin:0;color:var(--muted)}
+#sync{width:30px;height:30px}
+#sync svg{width:15px;height:15px}
+#sync.loading svg{animation:spin 1.3s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+#syncStatus{padding:0 10px 9px;color:var(--muted);line-height:1.45}
+#list h4{letter-spacing:.35px;margin:13px 12px 6px;font-size:12px;text-transform:none;font-weight:530}
+#list h4:first-child{margin-top:0}
+#list button{font-size:13px;min-height:37px;padding-block:8px;gap:9px}
+#list button.on{color:var(--accent);background:var(--wash)}
+#list button svg{width:15px;height:15px}
+#list .more{color:var(--accent);font-size:12px;margin-top:4px;gap:7px}
+#list .more svg{width:15px;height:15px}
+#list button.opening{background:var(--over);color:var(--ink)}
+#list button.opening svg{animation:spin 1.3s linear infinite}
+#earlier{display:flex;margin:0 auto 21px;color:var(--accent);border:1px solid var(--line);padding:7px 14px;border-radius:18px}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}

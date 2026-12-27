@@ -44,4 +44,10 @@ async function api({provider,model,key,turns=[],image,op,work,signal}){
   }
   return call(20000)
 }
-module.exports={api,context,checkHost,endpoints}
+function checkChatTarget(op,path,offset=0){
+  if(!['send','manual-send','open-chat'].includes(op))return
+  if(!Number.isSafeInteger(offset)||offset<0)throw Error('Invalid message offset.')
+  if(op!=='open-chat'&&path==='/')return
+  if(typeof path!=='string'||!/^\/(?:g\/[\w-]+\/)?c\/[\w-]{6,120}$/.test(path))throw Error('Select a ChatGPT conversation first.')
+}
+module.exports={api,context,checkHost,endpoints,checkChatTarget}

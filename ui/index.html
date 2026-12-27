@@ -8,8 +8,9 @@
   <div class="brand"><img src="icon.png" alt="">LLM Deck<span class="push"></span><button id="collapse" class="icon" data-icon="pane" title="Collapse sidebar" aria-label="Collapse sidebar"></button></div>
   <button id="fresh" data-icon="plus">New chat<span class="push"></span><kbd>Ctrl N</kbd></button>
   <label id="searchBar" data-icon="search"><input id="search" type="search" placeholder="Search chats" aria-label="Search conversations"><kbd>Ctrl K</kbd></label>
-  <h4>Recent</h4>
-  <div id="list"></div>
+  <div id="historyBar"><h4>Chats</h4><span class="push"></span><button id="sync" class="icon" data-icon="sync" hidden title="Refresh ChatGPT chats" aria-label="Refresh ChatGPT chats"></button></div>
+  <small id="syncStatus" role="status" hidden></small>
+  <div id="list" aria-label="Chat history"></div>
   <footer><button id="settings" data-icon="settings">Connection settings</button>
     <div id="accountRow"><span id="avatar"></span><div><strong id="identityLabel">Local workspace</strong><small id="state">On this PC</small></div></div>
   </footer>
@@ -48,7 +49,7 @@
 </div>
 <div id="tip">Enter to send <span>·</span> Shift + Enter for a new line</div>
 </section></main>
-<dialog id="hostDialog"><small id="build">LLM Deck · 0.2.0</small><h2>Connection settings</h2><p>Use your own Linux account with the LLM Deck service installed. The server hosts a signed-in Google Chrome window. Only use a host you trust.</p>
+<dialog id="hostDialog"><small id="build">LLM Deck · 0.3.0</small><h2>Connection settings</h2><p>Use your own Linux account with the LLM Deck service installed. The server hosts a signed-in Google Chrome window. Only use a host you trust.</p>
 <label>SSH host<input id="host" placeholder="Server address"></label><label>SSH username<input id="user"></label><label>Private key file<span class="row"><input id="identity" readonly><button id="browse">Browse</button></span></label>
 <p id="hostHint">The host must already be trusted by Windows OpenSSH.</p><div class="row"><button id="closeHost">Cancel</button><span class="push"></span><button class="primary" id="saveHost">Save settings</button></div></dialog>
 <dialog id="choice"><div class="tick">✓</div><h2 id="result">Connected</h2><p>Would you like to save this account?</p><label>Account label on this PC<input id="account" placeholder="My ChatGPT account" maxlength="54"></label>

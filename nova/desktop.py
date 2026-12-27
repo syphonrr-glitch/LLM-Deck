@@ -5,6 +5,7 @@ import dbus
 import fcntl
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -275,10 +276,116 @@ def wait_reply(app, previous, before, text, image=False):
             if main:
                 reply = response(main,before,text,image)
                 if reply:
-                    return {'reply':reply}
+                    return {'reply':reply,'path':location(doc)}
         except dbus.DBusException:
             continue
     raise NotReady('Open Chrome to check the reply. Your message may already have been sent.')
+
+CHAT_PATH = re.compile(r'/(?:g/[\w-]+/)?c/[A-Za-z0-9_-]{6,120}/?')
+MOVED = 'The active ChatGPT conversation changed. Select the chat again before sending.'
+
+def chat_link(p):
+    uri = urlsplit(str(iface(p,'Hyperlink').GetURI(0)))
+    if uri.scheme=='https' and uri.netloc=='chatgpt.com' and CHAT_PATH.fullmatch(uri.path):
+        return uri.path.rstrip('/')
+
+def sidebar(doc):
+    nav = next((p for p,r in walk(doc,('form','table','list'))
+                if r=='landmark' and iface(p).GetAttributes().get('tag')=='nav'),None)
+    require(nav, 'Chat history is unavailable. Check the connection and refresh the sidebar.')
+    result = {}
+    pinned = False
+    for p,r in walk(nav):
+        if r=='heading':
+            pinned = name(p).casefold() == 'pinned'
+        if r!='link':
+            continue
+        path=chat_link(p)
+        if path and path not in result:
+            result[path] = (p, {'path':path,'title':norm(name(p))[:250] or 'Untitled chat','pinned':pinned})
+    return result
+
+def list_chats(doc, more=False):
+    rows=sidebar(doc)
+    end=False
+    if more:
+        for _ in range(3):
+            if not rows:
+                end=True
+                break
+            last=rows[next(reversed(rows))][0]
+            iface(last,'Component').ScrollTo(dbus.UInt32(0))
+            for delay in (.45,.8,1.1):
+                time.sleep(delay)
+                batch=sidebar(doc)
+                if batch.keys()-rows.keys():
+                    rows=batch
+                    break
+            else:
+                end=True
+                break
+    return {'chats':[entry for _,entry in rows.values()],'activePath':location(doc),'end':end}
+
+def check_target(doc, expected):
+    if expected is not None:
+        require(isinstance(expected,str) and (expected=='/' or CHAT_PATH.fullmatch(expected))
+                and location(doc)==expected, MOVED)
+
+def conversation(main,path,title,offset=0):
+    found=markers(main)
+    require(found,'This chat has no readable messages yet. Select it again to retry.')
+    require(isinstance(offset,int) and 0<=offset<len(found), 'Refresh this chat before loading more.')
+    end=len(found)-offset
+    output=[]
+    size=0
+    for who,marker in reversed(found[max(0,end-40):end]):
+        text=turn_text(marker)
+        if size+len(text)>140000 and output:
+            break
+        if not text:
+            text='[Attachment or non-text message]'
+        if len(text)>140000:
+            text=text[:140000]+'… [Message shortened]'
+        output.append({'role':'user' if who=='you said' else 'assistant','content':text})
+        size+=len(text)
+    return {'path':path,'title':title,'turns':output[::-1],'earlier':end-len(output),'total':len(found)}
+
+def open_chat(app,doc,ui,path,offset=0):
+    require(isinstance(path,str) and CHAT_PATH.fullmatch(path), 'Invalid conversation.')
+    rows=sidebar(doc)
+    require(path in rows,'This conversation is no longer listed. Refresh the sidebar.')
+    link,meta=rows[path]
+    previous=location(doc)
+    if previous!=path:
+        require(not offset,MOVED)
+        require(not files(ui['form']) and not entry_text(composer(ui['form'])),
+                'Finish or clear the existing ChatGPT draft first.')
+        require(not any(r=='button' and name(p).lower().startswith('stop') for p,r in walk(ui['form'])),
+                'Wait for the current reply before switching chats.')
+        old_markers = {p[1] for _,p in markers(ui['main'])}
+        action=iface(link,'Action')
+        require(chat_link(link)==path and str(action.GetName(0)) in ('jump','press','click','activate'))
+        require(action.DoAction(0),'Could not open this conversation. Refresh the sidebar and try again.')
+    else:
+        old_markers=set()
+    deadline=time.monotonic()+23
+    while time.monotonic()<deadline:
+        try:
+            cur=document(app)
+            if location(cur)==path:
+                active=controls(cur)
+                found=markers(active['main'])
+                if found and not any(p[1] in old_markers for _,p in found):
+                    if previous!=path:
+                        time.sleep(.2)
+                    check_target(cur,path)
+                    result=conversation(active['main'],path,meta['title'],offset)
+                    check_target(document(app),path)
+                    return result
+        except (dbus.DBusException,NotReady):
+            pass
+        time.sleep(.3)
+    raise NotReady('ChatGPT could not load this conversation. Refresh and select it again.')
 
 def run(q):
     app = signed_app()
@@ -288,12 +395,18 @@ def run(q):
             break
         time.sleep(.1)
     ui = controls(doc)
+    if q.get('op')=='chats':
+        return list_chats(doc,q.get('more') is True)
+    if q.get('op')=='open':
+        return open_chat(app,doc,ui,q.get('path'),q.get('offset',0))
     e = composer(ui['form'])
     require(not files(ui['form']), 'Finish or remove the existing attachment in Chrome first.')
     require(not entry_text(e), 'Finish or clear the existing draft in Chrome first.')
     if q.get('op') == 'check':
         return {'ready': True, 'new':location(doc)=='/'}
     if q.get('op') == 'new':
+        require(not any(r=='button' and name(p).lower().startswith('stop') for p,r in walk(ui['form'])),
+                'Wait for the current answer before starting another chat.')
         require('new' in ui)
         press(ui['new'])
         for _ in range(20):
@@ -304,6 +417,7 @@ def run(q):
     text = q.get('text','')
     image=q.get('image')
     require(q.get('op')=='send' and isinstance(text,str) and (text.strip() or image) and len(text)<=60000 and '\0' not in text)
+    check_target(doc,q.get('path'))
     before = len(markers(ui['main']))
     previous = location(doc)
     require(not any(r=='button' and name(p).lower().startswith('stop') for p,r in walk(ui['form'])),
@@ -321,6 +435,7 @@ def run(q):
                 require(attached(form), 'ChatGPT could not keep the image attached. Check Chrome before retrying.')
             else:
                 require(not files(form))
+            check_target(doc,q.get('path'))
             press(submit)
             try:
                 return wait_reply(app, previous, before, text, bool(image))
@@ -340,4 +455,4 @@ if __name__ == '__main__':
         result = {'error':str(e)}
     except Exception:
         result = {'error':CHECK}
-    print(json.dumps(result))
+    print(json.dumps(result,ensure_ascii=False))

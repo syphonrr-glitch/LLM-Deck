@@ -175,7 +175,7 @@ async function serve(resuming=false){
         await page.goto('https://chatgpt.com/',{waitUntil:'domcontentloaded',timeout:20000})
         return status()
       }
-      if(!['test','send'].includes(q.op))throw Error('Unsupported operation')
+      if(!['test','send','chats','open-chat'].includes(q.op))throw Error('Unsupported operation')
       if(q.op==='test')await beginTest()
       if(!await signedIn()){
         tested=false
@@ -183,7 +183,52 @@ async function serve(resuming=false){
         if(q.op==='test'&&await visible(page.locator('[data-testid="login-button"],input[type=email]')))await manualLogin()
         throw Error('Sign-in is not confirmed. Finish signing in on ChatGPT, then press Done. If signed in, expand the ChatGPT sidebar and retry.')
       }
-      if(q.op==='send'&&!tested)throw Error('Check the connection first.')
+      if(q.op!=='test'&&!tested)throw Error('Check the connection first.')
+      const checkPath=()=>{
+        if(q.path!==undefined&&new URL(page.url()).pathname!==q.path)throw Error('The active ChatGPT conversation changed. Select the chat again before sending.')
+      }
+      if(q.op==='chats'||q.op==='open-chat'){
+        const rows=()=>page.locator('nav a[href*="/c/"]').evaluateAll(links=>{
+          const entries=new Map()
+          for(const a of links){
+            const url=new URL(a.href)
+            if(url.origin!=='https://chatgpt.com'||!/^\/(?:g\/[\w-]+\/)?c\/[\w-]{6,120}$/.test(url.pathname))continue
+            const parent=a.closest('ul,ol')
+            const pinned=/pinned/i.test(parent?.getAttribute('aria-label')||parent?.previousElementSibling?.textContent||'')
+            const title=(a.innerText||a.getAttribute('aria-label')||'Untitled chat').trim().slice(0,250)
+            entries.set(url.pathname,{path:url.pathname,title,pinned})
+          }
+          return [...entries.values()]
+        })
+        let chats=await rows()
+        if(q.op==='chats'){
+          let end=false
+          if(q.more&&chats.length){
+            await page.locator('nav a[href*="/c/"]').last().scrollIntoViewIfNeeded({timeout:3000})
+            await wait(1700)
+            const old=chats.length
+            chats=await rows();end=chats.length<=old
+          }
+          return {chats,activePath:new URL(page.url()).pathname,end}
+        }
+        const target=chats.find(t=>t.path===q.path)
+        if(!target)throw Error('Refresh the sidebar and select this conversation again.')
+        if(new URL(page.url()).pathname!==q.path){
+          if(q.offset||await visible(page.locator('[data-testid="stop-button"]'))||!await page.locator('#prompt-textarea').first().evaluate(el=>!(el.value||el.textContent||'').trim()))throw Error('Finish the current message before switching chats.')
+          await page.locator('nav a[href="'+target.path+'"]').first().click({timeout:5000})
+          await page.waitForURL(url=>url.origin==='https://chatgpt.com'&&url.pathname===target.path,{timeout:15000})
+          await wait(600)
+        }
+        const messages=page.locator('main [data-message-author-role="user"],main [data-message-author-role="assistant"]')
+        await messages.first().waitFor({state:'visible',timeout:15000})
+        checkPath()
+        const total=await messages.count(),end=total-(q.offset||0)
+        if(end<1||end>total)throw Error('Refresh the current conversation.')
+        const turns=await messages.evaluateAll((items,end)=>items.slice(Math.max(0,end-40),end).map(el=>({role:el.dataset.messageAuthorRole,content:el.innerText.trim()||'[Attachment or non-text message]'})),end)
+        checkPath()
+        return {...target,turns,total,earlier:end-turns.length}
+      }
+      if(q.op==='send')checkPath()
       // Only return a newly completed response to the current user request.
       const box=page.locator('#prompt-textarea[contenteditable=true],textarea#prompt-textarea').first()
       if(!await visible(box)||!await box.isEditable())throw Error('Open a ChatGPT chat with a ready message box.')
@@ -212,6 +257,7 @@ async function serve(resuming=false){
         for(let i=0;i<80&&!await btn.isEnabled({timeout:600}).catch(()=>false);i++)await wait(300)
         if(!await visible(preview)||!await btn.isEnabled().catch(()=>false))throw Error('Check your image in Chrome. The message was not submitted.')
       }
+      if(q.op==='send')checkPath()
       try{await btn.click({timeout:4500})}catch{throw Error('ChatGPT could not send. Check the message box and connection.')}
       const assistant=replies.nth(before)
       try{
@@ -222,7 +268,7 @@ async function serve(resuming=false){
         if(q.op==='send'){
           const reply=(await assistant.innerText({timeout:3000})).trim()
           if(!reply)throw Error()
-          return {...status(),reply}
+          return {...status(),reply,path:new URL(page.url()).pathname}
         }
         tested=true
       }catch{throw Error('Message submitted. Open Chrome to check the answer before retrying.')}
@@ -264,12 +310,17 @@ async function main(){
   }
   const q=op==='rpc'?JSON.parse(fs.readFileSync(0,'utf8')):{op}
   // Use the private display only for an explicit user action. Keep the live browser open.
-  if(['manual-test','manual-send','manual-new'].includes(q.op)){
+  if(['manual-test','manual-send','manual-new','chats','open-chat'].includes(q.op)){
     const state=await request({op:'status'})
-    if(!state.active||state.mode!=='manual')throw Error('Reopen your Google Chrome session.')
+    if(!state.active)throw Error('Reopen your Google Chrome session.')
+    if(state.mode!=='manual'){
+      if(!state.tested||!['chats','open-chat'].includes(q.op))throw Error('Check your Chrome session first.')
+      process.stdout.write(JSON.stringify(await request(q))+'\n')
+      return
+    }
     const desktop=(op,text,image)=>{
       const r=spawnSync('/usr/bin/python3',[path.join(__dirname,'desktop.py')],{
-        input:JSON.stringify({op,text,image}),encoding:'utf8',timeout:165000,maxBuffer:2000000})
+        input:JSON.stringify({op,text,image,path:q.path,more:q.more,offset:q.offset}),encoding:'utf8',timeout:165000,maxBuffer:2000000})
       if(r.status!==0)throw Error('Open Chrome to check the chat. Check the Linux desktop helper before retrying.')
       const result=JSON.parse(r.stdout)
       if(result.error)throw Error(result.error)
@@ -282,7 +333,8 @@ async function main(){
       if(!/^OK[.!]?$/i.test(answer.reply.trim()))throw Error('Check the test reply in Chrome.')
       process.stdout.write(JSON.stringify({...state,desktopVerified:true})+'\n')
     }else{
-      const result=desktop(q.op==='manual-send'?'send':'new',q.text,q.op==='manual-send'?q.image:undefined)
+      const operation={'manual-send':'send','manual-new':'new','chats':'chats','open-chat':'open'}[q.op]
+      const result=desktop(operation,q.text,q.op==='manual-send'?q.image:undefined)
       process.stdout.write(JSON.stringify({...state,...result})+'\n')
     }
     return

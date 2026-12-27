@@ -2,7 +2,7 @@
 
 A Windows desktop chat workspace for ChatGPT in **Google Chrome Stable on a private Linux host**, Groq, OpenRouter, Ollama and LM Studio. Choose the provider inside the message box.
 
-**0.2.0 preview** · [Windows downloads](https://github.com/syphonrr-glitch/LLM-Deck/releases)
+**0.3.0 preview** · [Windows downloads](https://github.com/syphonrr-glitch/LLM-Deck/releases)
 
 ## Get started
 
@@ -13,6 +13,12 @@ A Windows desktop chat workspace for ChatGPT in **Google Chrome Stable on a priv
 ### Getting around
 
 Use **Ctrl+N** for a new chat or **Ctrl+K** to search titles in the sidebar. The top bar switches between dark and light themes. Collapse the sidebar for more room. The four shortcuts below the composer add a starting phrase to your draft. You can edit it before sending. The provider menu stays in the composer.
+
+### Continue a ChatGPT conversation
+
+Connect to your account, then select a title under **Pinned** or **Recent**. The selected thread opens inside LLM Deck. A reply goes to that same conversation. If the active page changes unexpectedly, select the title again before sending. Choosing a thread never resends its transcript as a new prompt.
+
+**Load older chats** asks the site for another batch of titles. **Ctrl+K** filters loaded titles. Use the refresh icon beside **Chats** to pick up changes from another device. Long threads open at their most recent messages. **Load earlier messages** reads another page of text. Only conversations linked in the current ChatGPT workspace sidebar are available. Archived chats, non-text attachments, branches, and messages the website has not loaded may be missing. **On this PC** contains separate local and API conversations.
 
 ### Working with files
 
@@ -44,7 +50,7 @@ The helper unpacks TigerVNC, xclip and libxcvt privately and installs the Playwr
 2. **Select Done.** LLM Deck checks the signed-in page, sends “Reply with OK.” in a new chat using the Linux desktop accessibility interface and checks the new response. This uses your ChatGPT allowance and can appear in history. The site should be in English with the sidebar expanded and an empty composer. A site challenge requires your attention in Chrome. If you manually verify a reply after a failed test, you can confirm that separately.
 3. **Optional automatic test.** Select **Test with Playwright** to reopen the same dedicated profile in Google Chrome with Playwright. It checks for signed-in controls, sends one “Reply with OK.” message and looks for a completed answer. The test uses your ChatGPT allowance and can appear in history. A site verification screen can prevent this mode from working. If so, select **Normal Chrome** for manual use. Complete any verification on the site yourself. LLM Deck cannot resolve challenges on your behalf.
 4. Choose **Yes, save account** to keep this profile on your server, or **No, use once** to close and remove it at the end of this session. An abrupt disconnect can take around two minutes to clean up. Force-stopping the server may leave files until the next launch. Signing in again can be required after expiry or a reboot. A local label is for your convenience.
-5. Chrome is hidden after verification and when reconnecting. Send from LLM Deck to the active ChatGPT chat. **New chat** starts a fresh conversation. **Show Chrome** reopens the page for sign-in, verification or reviewing the site directly. **Hide Chrome** disconnects the video view while leaving the server session running. Sending from LLM Deck hides it too. If a response cannot be confirmed, check the site before retrying to avoid a duplicate.
+5. Chrome is hidden after verification and when reconnecting. Select a previous title to continue it or send from the welcome screen to start fresh. **New chat** starts a fresh conversation. **Show Chrome** reopens the page for sign-in, verification or reviewing the site directly. **Hide Chrome** disconnects the video view while leaving the server session running. Sending from LLM Deck hides it too. If a response cannot be confirmed, check the site before retrying to avoid a duplicate.
 6. **Forget account** closes the remote browser and removes the app’s dedicated profile. ChatGPT’s own history is separate. Signing out of Google or ChatGPT and managing devices on those sites remains under your control.
 
 If verification fails, return to login or open a new, empty ChatGPT conversation. Google may restrict some browsers. Do not disable browser security features. See [Google sign-in help](https://support.google.com/accounts/answer/7675428) and [ChatGPT login help](https://help.openai.com/en/articles/7426629-why-cant-i-log-in-to-chatgpt).
@@ -52,7 +58,7 @@ If verification fails, return to login or open a new, empty ChatGPT conversation
 ### Storage and limits
 
 - OpenRouter and Groq keys use Electron safeStorage on Windows. The app keeps API conversations, settings and local account labels in the Windows user profile. API conversations are plain JSON. Treat this directory as private. OpenRouter sign-in uses a temporary loopback callback and PKCE.
-- LLM Deck displays only the new ChatGPT messages sent from its composer and the corresponding text answers. The transcript stays in memory until you start another chat, disconnect or exit. Older ChatGPT history stays on the website. The Linux helper uses the dedicated X display’s clipboard temporarily for a draft, checks it before sending and does not sync the Windows clipboard. Copy actions explicitly write to the Windows clipboard. LLM Deck does not export browser cookies or copy the conversation into API history. A full-context notice may open a fresh chat when the site explicitly offers one. This does not transfer all context across ChatGPT sessions. API and local chats keep their visible history while sending a bounded portion for each request.
+- While connected, LLM Deck reads conversation titles from the signed-in sidebar. It loads text for the thread you select. The Windows client keeps ChatGPT titles and messages in memory and excludes them from its local history file. The Linux helper uses the dedicated X display’s clipboard temporarily for a draft, checks it before sending and does not sync the Windows clipboard. Copy actions explicitly write to the Windows clipboard. LLM Deck does not export browser cookies or copy the conversation into API history. A full-context notice may open a fresh chat when the site explicitly offers one. This does not transfer all context across ChatGPT sessions. API and local chats keep their visible history while sending a bounded portion for each request.
 - Only after the optional Playwright test passes, the host looks for specific English system alerts. When it recognises a limited upload, a small crop of the alert can be held briefly in server memory. Choose **Save warning** to save it locally. Alerts that use other layouts or languages can be missed. A rate limit never triggers an automatic switch to a paid provider. In regular Chrome, use **Show Chrome** for site notices.
 - Use the live browser in keeping with [OpenAI’s terms](https://openai.com/policies/terms-of-use/). LLM Deck is independent and is not an official client.
 

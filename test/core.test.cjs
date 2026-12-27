@@ -1,6 +1,18 @@
 const test=require('node:test')
 const assert=require('node:assert/strict')
-const {api,checkHost,context}=require('../core.cjs')
+const {api,checkHost,context,checkChatTarget}=require('../core.cjs')
+test('history navigation only accepts conversation paths and nonnegative offsets',()=>{
+  for(const p of ['/c/12345678','/g/g-123abc/c/abcd-0123'])assert.doesNotThrow(()=>checkChatTarget('open-chat',p,40))
+  for(const p of ['/','/auth/login','/local/123456','/c/12345678?x=1','https://example.org/c/12345678','/c/../12345678','//external','',null])assert.throws(()=>checkChatTarget('open-chat',p))
+  for(const offset of [-2,0.7,'2'])assert.throws(()=>checkChatTarget('open-chat','/c/12345678',offset))
+})
+test('chat sends require a selected target or an explicit new chat',()=>{
+  for(const op of ['send','manual-send']){
+    assert.throws(()=>checkChatTarget(op,undefined))
+    assert.doesNotThrow(()=>checkChatTarget(op,'/'))
+    assert.doesNotThrow(()=>checkChatTarget(op,'/c/12345678'))
+  }
+})
 const {classify}=require('../nova/notices.cjs')
 test('distinguishes storage, uploads, generation and conversation limits',()=>{
   assert.deepEqual(classify('You’ve reached your file upload limit. Try again after 6:32 PM.'),{kind:'upload',time:'6:32 PM'})
